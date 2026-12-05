@@ -25,6 +25,7 @@ import { TransactionRefundDialog } from "../TransactionRefundDialog";
 import { EntryModeSelector } from "./EntryModeSelector";
 import { TransactionTypeSelector } from "./TransactionTypeSelector";
 import { TransactionSummary } from "./TransactionSummary";
+import { QuickExpenseForm } from "./QuickExpenseForm";
 import { NewTransactionType, TRANSACTION_TYPE_LABELS, newTypeFrom } from "./transactionLabels";
 
 const emptyTransaction = (type: TransactionTypeEnum): TransactionJson => ({
@@ -116,16 +117,34 @@ const NewTransaction: FC = () => {
                             <Typography variant="h5">{TRANSACTION_TYPE_LABELS[type]}</Typography>
                             <TransactionTypeSelector value={type} onChange={setType} />
                         </Stack>
-                        <Alert
-                            severity="info"
-                            action={
-                                <Button color="inherit" onClick={() => setClassicOpen(true)}>
-                                    Open classic form
-                                </Button>
-                            }
-                        >
-                            Entry in this workspace is on its way. Until then, use the classic form.
-                        </Alert>
+                        {type === TransactionTypeEnum.EXPENSE ? (
+                            <>
+                                <QuickExpenseForm />
+                                <Typography variant="body2" color="text.secondary" mt={3}>
+                                    Need item rows? They arrive here soon; until then,{" "}
+                                    <Button
+                                        size="small"
+                                        onClick={() => setClassicOpen(true)}
+                                        sx={{ verticalAlign: "baseline", p: 0, minWidth: 0 }}
+                                    >
+                                        use the classic form
+                                    </Button>
+                                    .
+                                </Typography>
+                            </>
+                        ) : (
+                            <Alert
+                                severity="info"
+                                action={
+                                    <Button color="inherit" onClick={() => setClassicOpen(true)}>
+                                        Open classic form
+                                    </Button>
+                                }
+                            >
+                                {TRANSACTION_TYPE_LABELS[type]} entry in this workspace is on its
+                                way. Until then, use the classic form.
+                            </Alert>
+                        )}
                     </CardContent>
                 </Card>
             </Grid>

@@ -143,8 +143,19 @@ describe("/transactions/new", () => {
         expect(screen.getByRole("heading", { name: "Expense" })).toBeInTheDocument();
     });
 
-    it("keeps the classic form reachable", () => {
+    it("shows the quick expense form for Expense, with the classic form still reachable", () => {
         renderAt("/transactions/new");
+        expect(screen.getByRole("form", { name: "Quick expense" })).toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: "use the classic form" }));
+        expect(screen.getByRole("dialog")).toHaveTextContent("Add Transaction");
+    });
+
+    it("keeps the classic form for the types the workspace can't enter yet", () => {
+        renderAt("/transactions/new?type=Income");
+        expect(screen.queryByRole("form", { name: "Quick expense" })).not.toBeInTheDocument();
+        expect(
+            screen.getByText(/Income entry in this workspace is on its way/),
+        ).toBeInTheDocument();
         fireEvent.click(screen.getByRole("button", { name: "Open classic form" }));
         expect(screen.getByRole("dialog")).toHaveTextContent("Add Transaction");
     });

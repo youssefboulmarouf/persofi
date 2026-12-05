@@ -343,9 +343,13 @@ Plan: Step 5 / DOM-008 (quick-entry portion). Depends on: nothing. Can start in 
 
 Verification (2026-12-05): 20 client tests pass (the first in the client; `src/setupTests.ts` and a Jest `moduleNameMapper` in `client/package.json` let CRA's Jest load React Router 7). Lint (0 errors; the 70 warnings were all there before), typecheck, format and build pass in `client/`. Eight behaviours were broken on purpose and the tests caught each one: Scan Receipt enabled; Refund offered on any processed type; route ids not validated; ids past the safe integer range accepted; a default type other than Expense; a 404 treated as an error; the drawer not closing after navigation; the drawer always open.
 
-### [ ] R1-13 — Quick Expense Entry (M)
+### [x] R1-13 — Quick Expense Entry (M)
 
 Plan: Step 6. Depends on: R1-12.
+
+Decisions (2026-12-05):
+- **Category stays on items.** A transaction has no category column; only `TransactionItem` and `Product` do. The spec forbids a summary item, so category is set per item in R1-15. There is no migration.
+- **R1-13 includes a basic Save Draft.** It sends `POST /api/transactions` for a new expense, keeps the form and shows the server's message on failure, and goes to the saved draft on success. R1-17 still adds Save & Process, idempotency keys, per-field server errors and editing drafts in the workspace.
 
 - Required fields: date (defaults to today), pay account, total.
 - Optional fields, collapsed by default: store, person, subtotal/tax, notes, category.
@@ -358,6 +362,27 @@ Plan: Step 6. Depends on: R1-12.
 - Don't create a summary item.
 - On open, focus the first incomplete required field. Enter should submit where that's safe.
 - Keyboard-only entry must work from start to finish.
+
+Acceptance (code in `client/src/components/transaction/workspace/`; tests in `quickExpense.test.ts` for the pure rules and `QuickExpenseForm.test.tsx` for the form):
+- [x] Required: date (defaults to today in local time), pay account (active accounts, alphabetical) and total. With any of them missing, Save shows each field's error, moves focus to the first one and sends nothing. Tests: "starts with today's date…", "lists only active accounts…", "refuses to save without the required fields…".
+- [x] Optional fields are collapsed under **More details**: store, person, tax (with the derived subtotal) and notes. Category is per item (see Decisions). Test: "keeps store, person, tax and notes under More details…".
+- [x] Totals rule:
+  - Total and tax are parsed into integer cents, with at most 2 decimals and a comma accepted as the decimal mark. Amounts past Decimal(10,2) are rejected.
+  - Subtotal = total − tax is shown read-only and is never an input.
+  - Tax must be ≥ 0 and < total, or the tax field shows the error; Save opens the details to show it.
+  - The request always sends `grandTotal` = total, `taxTotal` = tax (0 when blank) and `subtotal` = total − tax.
+  - Tests: the `parseMoney`, `validateQuickExpense`, `amountsOf` and `buildQuickExpense` suites (including 0.1 + 0.2 = 0.30), "shows the derived subtotal…", "rejects tax that isn't below the total…" and "sends the optional details and the split total…".
+  - The exact request (19.99 = 17.39 + 2.60, no items) was also sent to the real API on a disposable database. Create returned 201 with the amounts unchanged, and processing added 19.99 to the credit balance.
+- [x] No summary item: every request sends `items: []`, which the tests assert.
+- [x] On open, focus goes to the first required field without a value: pay account, since the date is pre-filled. Enter submits from the text fields. In an open picker, Enter picks the highlighted option and does not submit; the test checks no request was sent. Notes is multi-line, so Enter adds a line there. Tests: "starts with … the cursor in the first empty required field", "can be filled in and saved with the keyboard alone".
+- [x] Keyboard-only entry: type to filter the account, Enter to pick it, Tab to Total, type the amount and press Enter to save. The request is checked, and the page moves to the saved draft. Test: "can be filled in and saved with the keyboard alone".
+- [x] No silent failures:
+  - A failed save keeps every field and shows the server's message; retrying works. Test: "keeps what was typed and shows the server's reason…".
+  - A synchronous guard (a ref, set before the request starts) lets only one save run at a time, even for submits in the same tick before React re-renders. While it runs the button reads "Saving…" and is disabled. Test: "sends one request however often Save is pressed while saving", which submits three times in one tick and again while saving.
+  - If accounts can't be loaded, an error says so, and that the expense can't be saved until they load, with **Retry**; an empty picker no longer passes for "no accounts". Stores or people failing gives a warning; the expense can still be saved. Tests: "says when accounts can't be loaded…", "warns when optional lists can't be loaded…".
+- Other types keep the classic-form notice until R1-16. Itemized expenses link to the classic form until R1-15. Tests: "shows the quick expense form for Expense…", "keeps the classic form for the types the workspace can't enter yet".
+
+Verification (2026-12-05): 60 client tests pass. Lint (0 errors; the 70 warnings were all there before), typecheck, format and build pass in `client/`. Checked in headless Chrome at 1440 px and 390 px. Eight rules were broken on purpose and the tests caught each one: the subtotal ignoring tax; the tax-below-total rule removed; the in-flight guard removed; the guard relying on React's saving state instead of the ref; the guard not reset after a failed save; a failed save swallowed; the list-failure alert never shown; focus on open removed. The first run of the in-flight check passed while broken, because the test counted requests before a duplicate could start. The test now waits before counting.
 
 ### [ ] R1-14 — Remembered Defaults and Recent Ranking (S)
 
