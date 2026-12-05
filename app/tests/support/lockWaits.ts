@@ -7,8 +7,8 @@ const observer = new PrismaClient({
     },
 });
 
-/** Resolves once MySQL reports a session blocked on a row lock of `Transaction`. */
-export async function waitForLockWait(): Promise<void> {
+/** Resolves once MySQL reports a session blocked on a row lock of `table`. */
+export async function waitForLockWait(table = "Transaction"): Promise<void> {
     const deadline = Date.now() + 4000;
     do {
         const [row] = await observer.$queryRaw<{ n: bigint }[]>`
@@ -18,12 +18,12 @@ export async function waitForLockWait(): Promise<void> {
               ON locks.ENGINE = waits.ENGINE
              AND locks.ENGINE_LOCK_ID = waits.REQUESTING_ENGINE_LOCK_ID
             WHERE locks.OBJECT_SCHEMA = DATABASE()
-              AND locks.OBJECT_NAME = 'Transaction'
+              AND locks.OBJECT_NAME = ${table}
         `;
         if (Number(row.n) > 0) return;
         await new Promise((resolve) => setTimeout(resolve, 25));
     } while (Date.now() < deadline);
-    throw new Error("MySQL did not report the expected row-lock wait");
+    throw new Error(`MySQL did not report the expected row-lock wait on ${table}`);
 }
 
 export async function disconnectLockObserver(): Promise<void> {

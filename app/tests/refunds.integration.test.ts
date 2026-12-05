@@ -112,16 +112,23 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-    await prisma.balance.deleteMany({ where: { accountId: { in: accountIds } } });
-    const owned = {
-        OR: [{ payAccountId: { in: accountIds } }, { counterpartyAccountId: { in: accountIds } }],
-    };
-    // Refunds reference their originals, so delete them first.
-    await prisma.transaction.deleteMany({ where: { ...owned, type: "Refund" } });
-    await prisma.transaction.deleteMany({ where: owned });
-    await prisma.account.deleteMany({ where: { id: { in: accountIds } } });
-    await disconnectLockObserver();
-    await prisma.$disconnect();
+    // Disconnect even if cleanup fails, so Jest can exit and report the failure.
+    try {
+        await prisma.balance.deleteMany({ where: { accountId: { in: accountIds } } });
+        const owned = {
+            OR: [
+                { payAccountId: { in: accountIds } },
+                { counterpartyAccountId: { in: accountIds } },
+            ],
+        };
+        // Refunds reference their originals, so delete them first.
+        await prisma.transaction.deleteMany({ where: { ...owned, type: "Refund" } });
+        await prisma.transaction.deleteMany({ where: owned });
+        await prisma.account.deleteMany({ where: { id: { in: accountIds } } });
+    } finally {
+        await disconnectLockObserver();
+        await prisma.$disconnect();
+    }
 });
 
 afterEach(() => jest.restoreAllMocks());
@@ -267,12 +274,16 @@ describe("refund limits", () => {
 
         const firstResult = request(app)
             .post(`/api/transactions/${first}/process`)
+            // Different keys: idempotency must not be what serializes competing refunds.
+            .set("Idempotency-Key", `parallel-refund-${first}`)
             .then((res) => res);
         await holding;
         // The second refund locks its own row, then blocks on the original's lock. A locking
         // read of the refunded sum in the first refund would now need the second's row: deadlock.
         const secondResult = request(app)
             .post(`/api/transactions/${second}/process`)
+            // Different keys: idempotency must not be what serializes competing refunds.
+            .set("Idempotency-Key", `parallel-refund-${second}`)
             .then((res) => res);
         try {
             await waitForLockWait();
@@ -285,6 +296,11 @@ describe("refund limits", () => {
         expect(loser.status).toBe(409);
         expect(loser.body.code).toBe("REFUND_EXCEEDS_REMAINING");
         expect(calls).toBe(2);
+        expect(
+            await prisma.idempotencyRecord.findUnique({
+                where: { key: `parallel-refund-${second}` },
+            }),
+        ).toBeNull();
         expect(await processedRefundSum(original)).toBe("30.00");
         expect(await latest(debit)).toBe((before + 30).toFixed(2));
     });

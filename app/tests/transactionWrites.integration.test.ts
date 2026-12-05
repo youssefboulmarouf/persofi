@@ -2,7 +2,8 @@ import request from "supertest";
 import { app } from "../src/index";
 import { PrismaClient } from "@prisma/client";
 import { TransactionItemService } from "../src/transaction-item/TransactionItemService";
-import * as references from "../src/transaction/TransactionReferences";
+import { TransactionProcessorService } from "../src/transaction/TransactionProcessorService";
+import { disconnectLockObserver, waitForLockWait } from "./support/lockWaits";
 
 // R1-05: atomic create/update, stored-state processed check, and reference validation.
 
@@ -84,19 +85,24 @@ afterEach(() => {
 });
 
 afterAll(async () => {
-    await prisma.balance.deleteMany({ where: { accountId } });
-    await prisma.transactionItem.deleteMany({
-        where: {
-            transaction: {
-                OR: [{ payAccountId: accountId }, { counterpartyAccountId: accountId }],
+    // Disconnect even if cleanup fails, so Jest can exit and report the failure.
+    try {
+        await prisma.balance.deleteMany({ where: { accountId } });
+        await prisma.transactionItem.deleteMany({
+            where: {
+                transaction: {
+                    OR: [{ payAccountId: accountId }, { counterpartyAccountId: accountId }],
+                },
             },
-        },
-    });
-    await prisma.transaction.deleteMany({
-        where: { OR: [{ payAccountId: accountId }, { counterpartyAccountId: accountId }] },
-    });
-    await prisma.account.delete({ where: { id: accountId } });
-    await prisma.$disconnect();
+        });
+        await prisma.transaction.deleteMany({
+            where: { OR: [{ payAccountId: accountId }, { counterpartyAccountId: accountId }] },
+        });
+        await prisma.account.delete({ where: { id: accountId } });
+    } finally {
+        await disconnectLockObserver();
+        await prisma.$disconnect();
+    }
 });
 
 describe("Update – processed state comes from the database", () => {
@@ -183,28 +189,40 @@ describe("Transaction validation error contract", () => {
 });
 
 describe("Update – race with processing", () => {
-    it("rejects an update when the transaction is processed after the update began", async () => {
+    it("makes an update wait for an in-flight process, then rejects it unchanged", async () => {
         const id = await createExpense();
-        const realCheck = references.assertTransactionReferencesExist;
-
-        // The reference check runs inside the update's database transaction, before the
-        // write. Process the transaction there, on another connection, to hit the window
-        // between the update starting and writing.
-        jest.spyOn(references, "assertTransactionReferencesExist").mockImplementationOnce(
-            async (db, transaction) => {
-                const processRes = await request(app).post(`/api/transactions/${id}/process`);
-                expect(processRes.status).toBe(201);
-                return realCheck(db, transaction);
+        let releaseProcess!: () => void;
+        let processHoldsLocks!: () => void;
+        const release = new Promise<void>((resolve) => (releaseProcess = resolve));
+        const holding = new Promise<void>((resolve) => (processHoldsLocks = resolve));
+        const realProcess = TransactionProcessorService.prototype.process;
+        jest.spyOn(TransactionProcessorService.prototype, "process").mockImplementationOnce(
+            async function (this: TransactionProcessorService, ...args) {
+                processHoldsLocks();
+                await release;
+                return realProcess.apply(this, args);
             },
         );
 
-        const res = await request(app)
+        const processing = request(app)
+            .post(`/api/transactions/${id}/process`)
+            .then((res) => res);
+        await holding;
+        const updating = request(app)
             .put(`/api/transactions/${id}`)
-            .send(expenseBody({ id, notes: "racing edit", subtotal: 20, grandTotal: 20 }));
+            .send(expenseBody({ id, notes: "racing edit", subtotal: 20, grandTotal: 20 }))
+            .then((res) => res);
+        try {
+            // The update locks the row before reading anything, so it must queue here.
+            await waitForLockWait();
+        } finally {
+            releaseProcess();
+        }
 
+        expect((await processing).status).toBe(201);
+        const res = await updating;
         expect(res.status).toBe(409);
         expect(res.body.code).toBe("TRANSACTION_PROCESSED");
-        expect(res.body.message).toMatch(/processed/i);
         const stored = await snapshot(id);
         expect(stored.processed).toBe(true);
         expect(stored.notes).toBe("original");

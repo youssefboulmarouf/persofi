@@ -132,7 +132,14 @@ Acceptance:
 - Integration test: N parallel processes of *different* expenses on the same account leave a final balance equal to the start minus the sum of all of them.
 - Integration test: parallel transfers A→B and B→A complete without deadlock errors and leave correct balances.
 
-### [ ] R1-07 — Save & Process Operations with Idempotency (L)
+Implementation notes (2026-11-12, R1-09-A) — the strategy as built:
+- Every posting runs in `runPosting` (`app/src/transaction/PostingLocks.ts`): **READ COMMITTED**, `innodb_lock_wait_timeout = 5` s, Prisma timeout 30 s. READ COMMITTED replaced the default REPEATABLE READ: plain reads see the latest committed data after a lock wait, and locking reads take no gap locks, which had let postings on *neighbouring* accounts deadlock.
+- `lockForPosting` takes row locks in one order: the transaction's own row, then the refunded original, then all affected accounts in ascending id. Account rows are what serialize postings; the latest balance is also read `FOR UPDATE` as a second guard.
+- Deadlocks (1213) and lock-wait timeouts (1205, P2034) roll back and return **409 `POSTING_CONFLICT`**; the client retries, with the same `Idempotency-Key` where it sent one.
+- Limits: postings on one account are fully serial (fine for a single user). A posting that waits more than 5 s on a lock fails with 409 instead of queueing. Correctness rests on every posting path calling `lockForPosting` first; balance rows written outside it (the balance PUT/DELETE endpoints) are not protected. The refund sum is a plain read under the original's lock (see R1-08).
+- Evidence: the same-account and A↔B transfer tests hold the first posting after it has its locks, wait for MySQL to report the second one's lock wait on `Account`, then release. With the account locks removed, both fail.
+
+### [x] R1-07 — Save & Process Operations with Idempotency (L)
 
 Plan: Step 3–4 / FIN-003, FIN-004. Depends on: R1-05, R1-06.
 
@@ -181,15 +188,23 @@ Acceptance:
 - Update and process: a failure injected during balance application leaves the draft with its previous fields and items, still unprocessed.
 - Parallel requests with the same key produce one result.
 
-Open (2026-11-11): the create-and-process and update-and-process endpoints, idempotency table, request-key handling and acceptance tests are absent from the current tree. The earlier completion mark was premature.
+Implementation (2026-11-12, R1-09-A):
+- `POST /api/transactions/process` and `PUT /api/transactions/:id/process` are in `TransactionResource.ts`. All five write paths in `TransactionService` share one `write()` path: `lockForPosting` → replay check → work → idempotency record, in one `runPosting` transaction. Save & Process chains the draft write (`insertDraft` / `replaceDraft`) with the posting step (`postStored`) used by `POST /:id/process`; there is no separate code path.
+- `IdempotencyRecord` (migration `20261112000000_add_idempotency_record`) uses `key` as its primary key and a foreign key to `Transaction` with `ON DELETE CASCADE`, so deleting a draft or restoring a backup removes its records.
+- `Idempotency.ts` hashes `{operation, targetId, payload}` with SHA-256 after normalization (money as 2-dp strings, sorted keys, items in order; client `id` and `processed` ignored).
+- Keys: required on both Save & Process endpoints, optional on draft create/update and `POST /:id/process`. 1–64 characters of `[A-Za-z0-9._:-]`; **case-insensitive**, because the column uses MySQL's default collation.
+- Responses: a new write answers 201 (create, create-and-process, process) or 200 (update, update-and-process). A replay answers 200 with the stored transaction and an `Idempotent-Replayed: true` header. A key reused for a different request or operation answers 409 `IDEMPOTENCY_KEY_REUSED`.
+- Concurrent same key: the second request waits on the first's locks and then replays. If both reach the record insert, the loser's unique-key violation rolls its whole attempt back and it replays the winner.
+- Tests: `app/tests/saveAndProcess.integration.test.ts`; backup round-trip with records present in `app/tests/backupRestore.integration.test.ts`.
+- **Moved to R1-17:** "the client sends an `Idempotency-Key` header on all four write operations". The current client never calls the Save & Process endpoints and doesn't need keys elsewhere; generating one key per user action and reusing it on retry belongs to R1-17's Save Draft / Save & Process / error-recovery work, which depends on this task. The acceptance criteria below are all server-side and pass.
 
-### [ ] R1-08 — Refund Eligibility and Limits (S)
+### [x] R1-08 — Refund Eligibility and Limits (S)
 
 Plan: Step 4 / FIN-005. Depends on: R1-01, R1-06. Fixes: D7, D11 (refunds).
 
 - On create, update and process, check that `refundOfId` references a processed Expense and that the refund account follows the R1-01 rule.
 - Compute the remaining refundable amount (original grand total minus processed refunds) inside the processing transaction, and reject if the refund would go over it.
-- **Serialization:** processing a refund holds the `FOR UPDATE` lock on the original expense row (R1-06 `lockForPosting`) *before* reading the refund sum, and reads the sum with a locking read. Competing refunds of the same expense therefore run one at a time, whatever their idempotency keys, and the second one sees the first one's committed amount.
+- **Serialization:** processing a refund holds the `FOR UPDATE` lock on the original expense row (R1-06 `lockForPosting`) *before* reading the refund sum, and reads the sum with a plain read under that lock (READ COMMITTED; see the deviation recorded below). Competing refunds of the same expense therefore run one at a time, whatever their idempotency keys, and the second one sees the first one's committed amount.
 - The check at create/update is advisory, for fast feedback. The check under the lock at process time is the authoritative one.
 - Expose the remaining amount so the refund UI can show it and cap the input: a field on `GET /api/transactions/:id`, or a small endpoint.
 
@@ -206,9 +221,9 @@ Decisions (2026-11-11):
 - Because a refund must go to the original pay account, parallel refunds of one expense also serialize on that account's row lock. The original-expense lock stays as the documented serialization point.
 - Processing re-runs `TransactionValidator` on the stored draft, so a draft written outside the API (e.g. by a restore) can't post without passing the same rules; a Refund with no `refundOfId` is rejected with 400.
 - The refund dialog shows the server's error. If the draft was saved but processing failed, it names the draft and retries by updating it rather than creating another one.
-- **Open:** the create-and-process concurrency test needs `POST /api/transactions/process` (R1-07). R1-08 stays unchecked until that path and test exist.
+- Closed by R1-09-A (2026-11-12): the stored-draft concurrency test now sends a different `Idempotency-Key` per refund, and `saveAndProcess.integration.test.ts` repeats it with create-and-process. Both hold the first refund after it has locked the original, wait for MySQL to report the second one's lock wait, then release. The rejected request leaves no transaction, balance rows or idempotency record.
 
-### [ ] R1-09 — Processed Immutability and Error Contract (S)
+### [x] R1-09 — Processed Immutability and Error Contract (S)
 
 Plan: Step 4 / FIN-008 essentials. Depends on: R1-05, R1-06.
 
@@ -216,9 +231,9 @@ Plan: Step 4 / FIN-008 essentials. Depends on: R1-05, R1-06.
 - Standardize status codes: 400 for validation, 404 for not found, 409 for state conflicts (already processed, idempotency mismatch, back-dating if rejected).
 - Make validation errors include a `field` (e.g. `grandTotal`, `items[2].lineTotal`) so Phase 2 can show errors next to fields. Extend `BadRequestError` / `AppError` without breaking existing handlers.
 
-Implementation (2026-11-11): update, delete and repeat process now return 409 from stored state; missing transactions return 404. `AppError` supplies machine-readable `code`, and validation paths supply `field` through `handleAsync`. `transactionWrites.integration.test.ts` checks 409 state conflicts without writes and 400 field errors over HTTP. Existing back-dating tests cover its 409. **Open:** the idempotency-mismatch path cannot be verified until R1-07 supplies its endpoints and records; keep R1-09 unchecked.
+Implementation (2026-11-11): update, delete and repeat process now return 409 from stored state; missing transactions return 404. `AppError` supplies machine-readable `code`, and validation paths supply `field` through `handleAsync`. `transactionWrites.integration.test.ts` checks 409 state conflicts without writes and 400 field errors over HTTP. Existing back-dating tests cover its 409. Closed by R1-09-A (2026-11-12): a key reused with a changed payload, another operation or another target returns 409 `IDEMPOTENCY_KEY_REUSED` and leaves the transaction, items, balances and record unchanged. Processed transactions are also rejected (`TRANSACTION_PROCESSED`) through `PUT /:id/process`.
 
-### [ ] R1-09-A — Close Phase 1 Acceptance Gaps (L)
+### [x] R1-09-A — Close Phase 1 Acceptance Gaps (L)
 
 Plan: Step 4 / FIN-003, FIN-004, FIN-005, FIN-008. Depends on: R1-06. Complete before R1-10; close R1-07, R1-08 and R1-09 only when their own acceptance criteria pass. This follow-up collects the gaps found in the R1-01–R1-09 review; it does not replace the original task criteria.
 
@@ -226,7 +241,7 @@ Plan: Step 4 / FIN-003, FIN-004, FIN-005, FIN-008. Depends on: R1-06. Complete b
 - **R1-07 operations:** add `POST /api/transactions/process` and `PUT /api/transactions/:id/process`, reusing the existing create/update and posting logic inside one interactive transaction. Add the `IdempotencyRecord` model with a new additive migration, canonical SHA-256 request hashing, `Idempotency-Key` handling, same-key replay, changed-payload/operation 409, and concurrent-key conflict handling. Record in `docs/OPERATIONS.md` that idempotency records are excluded from backup/restore.
 - **R1-08 remaining test:** run two create-and-process refunds against one expense with different keys and a forced lock overlap. Each refund must fit alone but exceed the remaining amount together; exactly one succeeds, the other returns the refund-limit 409 `code`, and the rejected request leaves no transaction, items, balance rows or idempotency record.
 - **R1-09 remaining contract:** test idempotency-key reuse with a different payload and operation through HTTP. Assert 409 and its `code`, plus unchanged transaction, items, balances and idempotency record. Include the new process endpoints in the processed-immutability checks.
-- **Resolve a spec conflict first:** R1-07 says the key is sent on "all four write operations" (create, update, and the two Save & Process endpoints), but R1-06 says a client retries `POST /:id/process` "with the same idempotency key", and R1-08's concurrency test processes drafts "with different idempotency keys". Decide and record whether `POST /:id/process` accepts `Idempotency-Key`. Recommended: optional there. With a key, a retry replays 200; without one, the existing `TRANSACTION_PROCESSED` 409 applies.
+- **Resolve a spec conflict first:** R1-07 says the key is sent on "all four write operations" (create, update, and the two Save & Process endpoints), but R1-06 says a client retries `POST /:id/process` "with the same idempotency key", and R1-08's concurrency test processes drafts "with different idempotency keys". Decide and record whether `POST /:id/process` accepts `Idempotency-Key`. **Decided (2026-11-12): optional there.** With a key, a retry replays 200; without one, the existing `TRANSACTION_PROCESSED` 409 applies. The same key on a different draft is a 409 `IDEMPOTENCY_KEY_REUSED`.
 - **Key contract details** from R1-07 that the bullets above leave implicit:
   - Missing key on either Save & Process endpoint → 400 with `field: "Idempotency-Key"`. A key longer than 64 characters → 400. Draft create and update work with or without a key.
   - Same key and same request → **200** with the current stored transaction (not 201), and nothing written.
@@ -238,14 +253,23 @@ Plan: Step 4 / FIN-003, FIN-004, FIN-005, FIN-008. Depends on: R1-06. Complete b
 - **Docs consistency:** the R1-08 serialization bullet still says the refund sum is read "with a locking read"; reword it to match the recorded deviation (plain read under the original's lock).
 
 Acceptance:
-- [ ] Both Save & Process endpoints are atomic; an injected failure leaves no partial state, and update-and-process preserves the draft's previous fields and items.
-- [ ] Repeating either Save & Process request with the same key writes nothing and returns 200 with the stored transaction; a changed payload or operation returns 409 with its own `code`; a failed request (validation, posting rule or lock conflict) does not consume the key and a corrected retry with it succeeds; concurrent requests with one key produce one result.
-- [ ] The key contract is enforced and tested: a missing key on Save & Process gives 400, an over-long key gives 400, equivalent requests hash the same, and the decision on `POST /:id/process` keys is recorded and tested.
-- [ ] Update-and-process locks both the stored and the new accounts, and refund rules apply on both Save & Process endpoints.
-- [ ] The R1-06 and R1-08 concurrency tests observe a real MySQL lock wait before releasing the held posting, and the lock-removal check demonstrates that the tests detect a broken protection.
-- [ ] HTTP rejection tests assert status, `code`, and no writes; R1-08 create-and-process refund concurrency and R1-09 idempotency-mismatch cases pass.
-- [ ] The R1-06 design notes and `docs/OPERATIONS.md` match the implemented behavior; the original R1-07, R1-08 and R1-09 criteria are reviewed and ticked only when each passes.
-- [ ] `scripts/run-backend-tests.sh` and the required lint, typecheck, format and build checks pass in both `app/` and `client/`.
+- [x] Both Save & Process endpoints are atomic; an injected failure leaves no partial state, and update-and-process preserves the draft's previous fields and items.
+- [x] Repeating either Save & Process request with the same key writes nothing and returns 200 with the stored transaction; a changed payload or operation returns 409 with its own `code`; a failed request (validation, posting rule or lock conflict) does not consume the key and a corrected retry with it succeeds; concurrent requests with one key produce one result.
+- [x] The key contract is enforced and tested: a missing key on Save & Process gives 400, an over-long key gives 400, equivalent requests hash the same, and the decision on `POST /:id/process` keys is recorded and tested.
+- [x] Update-and-process locks both the stored and the new accounts, and refund rules apply on both Save & Process endpoints.
+- [x] The R1-06 and R1-08 concurrency tests observe a real MySQL lock wait before releasing the held posting, and the lock-removal check demonstrates that the tests detect a broken protection.
+- [x] HTTP rejection tests assert status, `code`, and no writes; R1-08 create-and-process refund concurrency and R1-09 idempotency-mismatch cases pass.
+- [x] The R1-06 design notes and `docs/OPERATIONS.md` match the implemented behavior; the original R1-07, R1-08 and R1-09 criteria are reviewed and ticked only when each passes.
+- [x] `scripts/run-backend-tests.sh` and the required lint, typecheck, format and build checks pass in both `app/` and `client/`.
+
+Verification (2026-11-12): 244 backend tests pass; lint, typecheck, format and build pass in `app/` and `client/`. Each protection was broken on purpose and the tests caught it:
+- account locks removed → 6 tests fail, including both R1-06 tests, the lock-conflict, concurrent-key and move-account tests;
+- update-and-process locking only the new accounts → the move-account test fails;
+- replay check disabled → 8 tests fail;
+- same-key race handling removed → the unique-key race test fails;
+- create-and-process not locking the original expense → the parallel refund test fails.
+
+Observation: with the replay check disabled, Jest reported its failures but then did not exit until killed, and `--detectOpenHandles` attributes no handle. Passing runs and the other mutations exit normally. If a real failure ever hangs the harness, add `--forceExit` to the test command.
 
 ### [ ] R1-10 — Phase 1 Test Completion (M)
 

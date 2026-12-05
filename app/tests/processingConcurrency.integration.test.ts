@@ -2,6 +2,7 @@ import request from "supertest";
 import { PrismaClient } from "@prisma/client";
 import { app } from "../src/index";
 import { BalanceService } from "../src/balance/BalanceService";
+import { TransactionProcessorService } from "../src/transaction/TransactionProcessorService";
 import { disconnectLockObserver, waitForLockWait } from "./support/lockWaits";
 
 const prisma = new PrismaClient();
@@ -54,6 +55,32 @@ async function draft(
     });
 }
 
+function processRequest(transactionId: number) {
+    return request(app)
+        .post(`/api/transactions/${transactionId}/process`)
+        .then((res) => res);
+}
+
+/**
+ * Pauses the next posting inside its database transaction, after lockForPosting has taken its
+ * row and account locks and before it reads any balance. Call `release` to let it finish.
+ */
+function holdFirstPosting() {
+    let release!: () => void;
+    let held!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const holding = new Promise<void>((resolve) => (held = resolve));
+    const realProcess = TransactionProcessorService.prototype.process;
+    jest.spyOn(TransactionProcessorService.prototype, "process").mockImplementationOnce(
+        async function (this: TransactionProcessorService, ...args) {
+            held();
+            await released;
+            return realProcess.apply(this, args);
+        },
+    );
+    return { holding, release };
+}
+
 async function latest(accountId: number): Promise<string> {
     const row = await prisma.balance.findFirstOrThrow({
         where: { accountId },
@@ -73,28 +100,32 @@ beforeAll(async () => {
 afterEach(() => jest.restoreAllMocks());
 
 afterAll(async () => {
-    await prisma.balance.deleteMany({ where: { accountId: { in: accountIds } } });
-    await prisma.transactionItem.deleteMany({
-        where: {
-            transaction: {
+    // Disconnect even if cleanup fails, so Jest can exit and report the failure.
+    try {
+        await prisma.balance.deleteMany({ where: { accountId: { in: accountIds } } });
+        await prisma.transactionItem.deleteMany({
+            where: {
+                transaction: {
+                    OR: [
+                        { payAccountId: { in: accountIds } },
+                        { counterpartyAccountId: { in: accountIds } },
+                    ],
+                },
+            },
+        });
+        await prisma.transaction.deleteMany({
+            where: {
                 OR: [
                     { payAccountId: { in: accountIds } },
                     { counterpartyAccountId: { in: accountIds } },
                 ],
             },
-        },
-    });
-    await prisma.transaction.deleteMany({
-        where: {
-            OR: [
-                { payAccountId: { in: accountIds } },
-                { counterpartyAccountId: { in: accountIds } },
-            ],
-        },
-    });
-    await prisma.account.deleteMany({ where: { id: { in: accountIds } } });
-    await disconnectLockObserver();
-    await prisma.$disconnect();
+        });
+        await prisma.account.deleteMany({ where: { id: { in: accountIds } } });
+    } finally {
+        await disconnectLockObserver();
+        await prisma.$disconnect();
+    }
 });
 
 describe("atomic and concurrent posting", () => {
@@ -142,34 +173,69 @@ describe("atomic and concurrent posting", () => {
         expect(await latest(firstAccount)).toBe((before - 11).toFixed(2));
     });
 
-    it("preserves every effect from concurrent expenses on the same account", async () => {
+    it("serializes two expenses on the same account and keeps both effects", async () => {
         const before = Number(await latest(firstAccount));
-        const transactions = await Promise.all(
-            [3, 4, 5, 6].map((amount) => draft("Expense", firstAccount, null, amount)),
-        );
-        const results = await Promise.all(
-            transactions.map((transaction) =>
-                request(app).post(`/api/transactions/${transaction.id}/process`),
-            ),
-        );
-        expect(results.map((result) => result.status)).toEqual([201, 201, 201, 201]);
-        expect(await latest(firstAccount)).toBe((before - 18).toFixed(2));
+        const [first, second] = [
+            await draft("Expense", firstAccount, null, 3),
+            await draft("Expense", firstAccount, null, 4),
+        ];
+        const held = holdFirstPosting();
+
+        const firstResult = processRequest(first.id);
+        await held.holding;
+        // The first posting holds the account lock; the second must queue on it, not read
+        // the same latest balance.
+        const secondResult = processRequest(second.id);
+        try {
+            await waitForLockWait("Account");
+        } finally {
+            held.release();
+        }
+
+        const results = await Promise.all([firstResult, secondResult]);
+        expect(results.map((result) => result.status)).toEqual([201, 201]);
+        expect(await latest(firstAccount)).toBe((before - 7).toFixed(2));
+        for (const transaction of [first, second]) {
+            expect(await prisma.balance.count({ where: { transactionId: transaction.id } })).toBe(
+                1,
+            );
+            expect(
+                (await prisma.transaction.findUniqueOrThrow({ where: { id: transaction.id } }))
+                    .processed,
+            ).toBe(true);
+        }
     });
 
-    it("posts opposite-direction transfers without losing balances", async () => {
+    it("serializes opposite-direction transfers without deadlock or lost balances", async () => {
         const beforeA = Number(await latest(firstAccount));
         const beforeB = Number(await latest(secondAccount));
-        const [aToB, bToA] = await Promise.all([
-            draft("Transfer", firstAccount, secondAccount, 17),
-            draft("Transfer", secondAccount, firstAccount, 9),
-        ]);
-        const results = await Promise.all([
-            request(app).post(`/api/transactions/${aToB.id}/process`),
-            request(app).post(`/api/transactions/${bToA.id}/process`),
-        ]);
+        const [aToB, bToA] = [
+            await draft("Transfer", firstAccount, secondAccount, 17),
+            await draft("Transfer", secondAccount, firstAccount, 9),
+        ];
+        const held = holdFirstPosting();
+
+        const firstResult = processRequest(aToB.id);
+        await held.holding;
+        // Both lock accounts in ascending id order, so B→A queues behind A→B instead of
+        // holding B while waiting for A.
+        const secondResult = processRequest(bToA.id);
+        try {
+            await waitForLockWait("Account");
+        } finally {
+            held.release();
+        }
+
+        const results = await Promise.all([firstResult, secondResult]);
         expect(results.map((result) => result.status)).toEqual([201, 201]);
+        expect(results.map((result) => result.body.code)).toEqual([undefined, undefined]);
         expect(await latest(firstAccount)).toBe((beforeA - 8).toFixed(2));
         expect(await latest(secondAccount)).toBe((beforeB + 8).toFixed(2));
+        for (const transaction of [aToB, bToA]) {
+            expect(await prisma.balance.count({ where: { transactionId: transaction.id } })).toBe(
+                2,
+            );
+        }
     });
 
     it("processes the updated account when an account edit holds the transaction row", async () => {

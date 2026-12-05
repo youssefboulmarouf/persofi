@@ -119,6 +119,10 @@ The tracked baseline migration is:
 
     app/prisma/migrations/20260301185544_init/migration.sql
 
+Later additive migrations:
+
+    app/prisma/migrations/20261112000000_add_idempotency_record/migration.sql   (R1-07: IdempotencyRecord table)
+
 Never edit an applied migration. Create a new timestamped migration for every schema change and review generated SQL before applying it.
 
 For normal development migration creation:
@@ -165,6 +169,8 @@ Persofi provides JSON export and restore through Settings. Restore replaces all 
 - test restore after adding or changing backed-up tables;
 - never commit backups or receipt images;
 - store real financial backups outside the repository.
+
+**Idempotency records are not backed up.** `IdempotencyRecord` (one row per completed `Idempotency-Key` write) is operational data: it is not exported, and a restore deletes every record before replacing transactions, because records point at transaction ids the restore replaces. After a restore, a client retrying an old key gets a fresh write rather than a replay, so finish or abandon in-flight Save & Process requests before restoring. Records are kept with no pruning in Release 1; pruning is R3 work if the table grows.
 
 The historical clean-baseline SQL backups contain development/reference data, are unencrypted, and are not a production backup strategy.
 

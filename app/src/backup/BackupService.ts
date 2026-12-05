@@ -76,7 +76,9 @@ export class BackupService extends BaseService {
 
         this.logger.log("Starting full database restore — deleting existing data");
 
-        // Delete in child-first order (FK constraints)
+        // Delete in child-first order (FK constraints). Idempotency records are operational data,
+        // not part of the backup: they point at transaction ids that the restore replaces.
+        await this.prisma.idempotencyRecord.deleteMany();
         await this.prisma.transactionItem.deleteMany();
         await this.prisma.balance.deleteMany();
         await this.prisma.transaction.deleteMany();

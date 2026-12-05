@@ -3,6 +3,7 @@ import { DbClient } from "../utilities/BaseService";
 import { prisma } from "../utilities/prisma";
 import AppError from "../utilities/errors/AppError";
 import NotFoundError from "../utilities/errors/NotFoundError";
+import BadRequestError from "../utilities/errors/BadRequestError";
 
 type LockedTransaction = {
     id: number;
@@ -31,6 +32,13 @@ export async function lockForPosting(
         const originals = await tx.$queryRaw<{ id: number }[]>`
             SELECT id FROM \`Transaction\` WHERE id = ${refundOfId} FOR UPDATE
         `;
+        // An id from the request payload is a validation error, as in the R1-05 reference
+        // checks; an id read from a stored row that no longer resolves is a missing record.
+        BadRequestError.throwIf(
+            !originals.length && options.refundOfId != null,
+            `Refunded Transaction with [id=${refundOfId}] does not exist`,
+            "refundOfId",
+        );
         NotFoundError.throwIf(!originals.length, `Transaction with [id:${refundOfId}] not found`);
     }
 
