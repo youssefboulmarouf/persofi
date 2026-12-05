@@ -265,7 +265,7 @@ describe("Transactions API – Process", () => {
         await prisma.transaction.delete({ where: { id: txId } });
     });
 
-    it("returns 400 when processing an already-processed transaction", async () => {
+    it("returns 409 TRANSACTION_PROCESSED when processing an already-processed transaction", async () => {
         const createRes = await request(app).post("/api/transactions").send({
             date: new Date().toISOString(),
             type: "Expense",
@@ -548,6 +548,11 @@ describe("Transactions – INCOME processing", () => {
 
         const processRes = await request(app).post(`/api/transactions/${txId}/process`);
         expect(processRes.status).toBe(400);
+        expect(processRes.body.code).toBe("ACCOUNT_TYPE_NOT_ALLOWED");
+        expect(await prisma.balance.count({ where: { transactionId: txId } })).toBe(0);
+        expect(
+            (await prisma.transaction.findUniqueOrThrow({ where: { id: txId } })).processed,
+        ).toBe(false);
 
         await prisma.transaction.delete({ where: { id: txId } });
         await cleanupAccount(creditAcc.id);
@@ -690,6 +695,11 @@ describe("Transactions – CREDIT_PAYMENT processing", () => {
 
         const processRes = await request(app).post(`/api/transactions/${txId}/process`);
         expect(processRes.status).toBe(400);
+        expect(processRes.body.code).toBe("ACCOUNT_TYPE_NOT_ALLOWED");
+        expect(await prisma.balance.count({ where: { transactionId: txId } })).toBe(0);
+        expect(
+            (await prisma.transaction.findUniqueOrThrow({ where: { id: txId } })).processed,
+        ).toBe(false);
 
         await prisma.transaction.delete({ where: { id: txId } });
     });

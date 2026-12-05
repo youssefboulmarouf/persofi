@@ -26,11 +26,12 @@ If this file and the docs disagree, the docs win; update this file.
 - Run app: `docker compose --file docker-compose.dev.yml up --build`.
 - New migration: `cd app && npm run init-db` (wraps `prisma migrate dev`).
 
-## Current status (as of 2026-11-12)
+## Current status (as of 2026-12-05)
 
 - **M0 stabilization (STAB-001..006): complete.** Don't re-create it as backlog work.
-- **R1A / Phase 1 tasks R1-01..R1-09-A: complete** (posting matrix, decimal money, effect calculator, atomic/race-safe posting under READ COMMITTED + row locks, Save & Process endpoints with `Idempotency-Key`, refund limits, error contract with `code`/`field`).
-- **Next: R1-10 Phase 1 test completion**, then the Phase 1 gate in `docs/tasks/TASKS_RELEASE_1.md`.
+- **R1A / Phase 1 tasks R1-01..R1-10: complete** (posting matrix, decimal money, effect calculator, atomic/race-safe posting under READ COMMITTED + row locks, Save & Process endpoints with `Idempotency-Key`, refund limits, error contract with `code`/`field`, full posting-matrix coverage over HTTP).
+- **Next: sign off the Phase 1 gate** in `docs/tasks/TASKS_RELEASE_1.md`, then R1-11.
+- Integration tests pin transaction and starting-balance dates (e.g. 2030-01-01 / 2030-01-15). Mixing a hardcoded posting date with `new Date()` balances fails later as `BACKDATED_TRANSACTION`.
 - Then R1B manual entry rescue (steps 5–9), R2A receipt foundation (10–15), R2B reconciliation/aliases (16–20), R3 measured optimization (21–23).
 - Work item IDs referenced in the plan: FIN-*, DOM-*, REC-*, AUTH-*, SPIKE-001 (see plan §8 for mapping).
 

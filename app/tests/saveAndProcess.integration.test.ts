@@ -13,6 +13,10 @@ const prisma = new PrismaClient();
 const accountIds: number[] = [];
 const HEADER = "Idempotency-Key";
 let keySequence = 0;
+// Fixed dates: every posting is after every starting balance whenever the suite runs, so the
+// back-dating rule (POSTING_MATRIX.md §7) never rejects them.
+const INIT_DATE = new Date("2030-01-01T00:00:00.000Z");
+const POST_DATE = "2030-01-15T00:00:00.000Z";
 
 function newKey(label: string): string {
     return `${label}-${Date.now()}-${keySequence++}`;
@@ -25,7 +29,7 @@ async function makeAccount(name: string, accountType: "Debit" | "Credit"): Promi
     accountIds.push(account.id);
     const init = await prisma.transaction.create({
         data: {
-            date: new Date(),
+            date: INIT_DATE,
             type: "Init_Balance",
             processed: true,
             counterpartyAccountId: account.id,
@@ -33,14 +37,14 @@ async function makeAccount(name: string, accountType: "Debit" | "Credit"): Promi
         },
     });
     await prisma.balance.create({
-        data: { accountId: account.id, transactionId: init.id, amount: 1000, date: new Date() },
+        data: { accountId: account.id, transactionId: init.id, amount: 1000, date: INIT_DATE },
     });
     return account.id;
 }
 
 function expenseBody(payAccountId: number, grandTotal: number | string, overrides: object = {}) {
     return {
-        date: "2026-11-12T00:00:00.000Z",
+        date: POST_DATE,
         type: "Expense",
         notes: "save and process",
         processed: false,

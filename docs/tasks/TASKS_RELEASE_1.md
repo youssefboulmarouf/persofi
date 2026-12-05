@@ -271,16 +271,32 @@ Verification (2026-11-12): 244 backend tests pass; lint, typecheck, format and b
 
 Observation: with the replay check disabled, Jest reported its failures but then did not exit until killed, and `--detectOpenHandles` attributes no handle. Passing runs and the other mutations exit normally. If a real failure ever hangs the harness, add `--forceExit` to the test command.
 
-### [ ] R1-10 — Phase 1 Test Completion (M)
+### [x] R1-10 — Phase 1 Test Completion (M)
 
 Plan: Step 4 / FIN-008 essentials. Depends on: R1-02 … R1-09-A. Can be written alongside each task.
 
-- Deterministic posting tests for every transaction type and account-type combination in the matrix.
-- Rollback tests for create, update, process, create-and-process and update-and-process.
-- Repeated-request tests for process, create-and-process and update-and-process, including key reuse with a different payload (409).
-- Concurrency tests for double processing, for concurrent postings on the same account, and for concurrent refunds over the limit (R1-06, R1-08).
-- Refund limit tests.
-- Keep or update the existing tests in `app/tests/`. Don't delete coverage.
+- [x] Deterministic posting tests for every transaction type and account-type combination in the matrix. Unit: `BalanceEffects.test.ts`. Over HTTP: `postingMatrix.integration.test.ts` runs all 58 accepted and rejected matrix cells through each of `POST /:id/process`, `POST /process` and `PUT /:id/process` (174 tests). Accepted cells check exactly which accounts got balance rows and every account's new latest balance. Rejected cells check status, `code` and that nothing was written. Fixed dates keep the results independent of the run date.
+- [x] Rollback tests for create, update, process, create-and-process and update-and-process:
+  - create: `retryAndRollback` "removes the inserted transaction and items when a later step fails";
+  - update: `transactionWrites` "leaves the transaction and its items unchanged when item insert fails";
+  - process: `processingConcurrency` "rolls back the claim and first transfer leg when the second leg fails";
+  - create-and-process: `saveAndProcess` "leaves nothing behind when a balance write fails";
+  - update-and-process: `saveAndProcess` "keeps the draft's previous fields and items when posting fails".
+- [x] Repeated-request tests for process, create-and-process and update-and-process, including key reuse with a different payload (409):
+  - `saveAndProcess` replay and key-reuse cases for create-and-process and for keyed `POST /:id/process`;
+  - `retryAndRollback` "key reuse aimed at update-and-process" (changed payload, another draft, and the other four operations) and "does not process a draft with a key that a create-and-process already used".
+- [x] Concurrency tests for double processing, for concurrent postings on the same account, and for concurrent refunds over the limit (R1-06, R1-08). Double processing is now forced: `retryAndRollback` holds the first posting and waits for MySQL to report the second request's lock wait, both for process vs process and for process vs update-and-process. Same-account postings and refund concurrency are in `processingConcurrency`, `refunds` and `saveAndProcess`.
+- [x] Refund limit tests: `refunds.integration.test.ts` and the refund cases in `saveAndProcess.integration.test.ts`.
+- [x] Keep or update the existing tests in `app/tests/`. Don't delete coverage. No test was removed:
+  - `transactions.integration.test.ts`: the two status-only rejection tests now also assert `ACCOUNT_TYPE_NOT_ALLOWED`, no balance rows and an unprocessed draft, and a test name that said 400 now says 409.
+  - `saveAndProcess.integration.test.ts`: dates pinned. It hardcoded postings to 2026-11-12 against starting balances dated "today", so from 2026-11-13 on every posting failed as `BACKDATED_TRANSACTION`.
+
+Verification (2026-12-05): 423 backend tests pass in 19 suites; lint, typecheck, format and build pass in `app/` and `client/`. Each protection was broken on purpose and the new tests caught it:
+- Credit expense sign flipped → "Expense paid from Credit" fails through all three endpoints;
+- Transfer counterparty account-type check removed → 9 "Transfer … → Credit" rejections fail;
+- `processed: false` condition removed from the processing claim → the forced double-process test fails;
+- draft insert moved outside the posting transaction → the create-rollback test fails;
+- key-mismatch check in `findReplay` disabled → both update-and-process key-reuse tests fail. Jest then hung after reporting, as noted under R1-09-A.
 
 ### Phase 1 Gate
 
