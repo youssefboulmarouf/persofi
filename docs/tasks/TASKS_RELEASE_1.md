@@ -300,13 +300,15 @@ Verification (2026-12-05): 423 backend tests pass in 19 suites; lint, typecheck,
 
 ### Phase 1 Gate
 
-- [ ] A failed operation leaves no partial transaction, item or balance state.
-- [ ] Repeating the same process, create-and-process or update-and-process request cannot apply balances twice.
-- [ ] Update-and-process failure leaves the draft exactly as it was stored.
-- [ ] Concurrent postings on the same account, and concurrent refunds of the same expense, can't lose balance effects or exceed the refundable amount.
-- [ ] Every supported transaction type passes deterministic posting tests.
-- [ ] Processed transactions are immutable through every endpoint.
-- [ ] `scripts/run-backend-tests.sh` and all quality gates are green.
+Signed off 2026-12-05.
+
+- [x] A failed operation leaves no partial transaction, item or balance state. There is an injected-failure rollback test for each of the five writes (listed under R1-10). Every rejected matrix cell in `postingMatrix` also asserts that counts and balances are unchanged.
+- [x] Repeating the same process, create-and-process or update-and-process request cannot apply balances twice. Covered by the `saveAndProcess` replay tests (200, nothing written), the keyed `POST /:id/process` replay, unkeyed repeats returning `TRANSACTION_PROCESSED`, and the forced double-process tests in `retryAndRollback`.
+- [x] Update-and-process failure leaves the draft exactly as it was stored. Covered by `saveAndProcess` "keeps the draft's previous fields and items when posting fails" and the update-and-process rejections in `postingMatrix`, which compare the full stored row and its items.
+- [x] Concurrent postings on the same account, and concurrent refunds of the same expense, can't lose balance effects or exceed the refundable amount. Covered by `processingConcurrency` (same account, opposite-direction transfers), `refunds` "processes only one of two parallel refunds" and `saveAndProcess` "processes only one of two parallel create-and-process refunds". All of them force a real lock wait, and the R1-09-A mutation checks show they catch a missing lock.
+- [x] Every supported transaction type passes deterministic posting tests. Covered by `BalanceEffects.test.ts` (unit) and `postingMatrix.integration.test.ts`, which runs all 58 matrix cells through all three posting endpoints.
+- [x] Processed transactions are immutable through every endpoint. `PUT /:id` and `DELETE /:id` are covered in `transactionWrites`, repeat `POST /:id/process` in `transactions`, `transactionWrites` and `saveAndProcess`, and `PUT /:id/process` in `saveAndProcess`. `POST /process` always creates a new row.
+- [x] `scripts/run-backend-tests.sh` and all quality gates are green. 423 tests in 19 suites; lint, typecheck, format and build pass in `app/` and `client/` (2026-12-05).
 
 ---
 
