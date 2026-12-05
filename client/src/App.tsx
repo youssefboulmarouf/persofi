@@ -1,6 +1,6 @@
-import React from "react";
+import React, { useState } from "react";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
-import { Container, CssBaseline, styled } from "@mui/material";
+import { Container, CssBaseline, styled, useMediaQuery } from "@mui/material";
 import { ThemeProvider } from "@mui/material/styles";
 import { ThemeSettings } from "./theme/Theme";
 import Sidebar from "./components/sidebar/Sidebar";
@@ -15,6 +15,7 @@ import { Stores } from "./components/store/Stores";
 import { Brands } from "./components/brand/Brands";
 import { Products } from "./components/product/Products";
 import { Transactions } from "./components/transaction/Transactions";
+import { TransactionWorkspace } from "./components/transaction/workspace/TransactionWorkspace";
 import { Settings } from "./components/settings/Settings";
 
 const PageWrapper = styled("div")(() => ({
@@ -35,15 +36,21 @@ const MainWrapper = styled("div")(() => ({
 
 const App: React.FC = () => {
     const theme = ThemeSettings();
+    const isDesktop = useMediaQuery(theme.breakpoints.up("md"));
+    const [navOpen, setNavOpen] = useState(false);
 
     return (
         <ThemeProvider theme={theme}>
             <CssBaseline />
             <MainWrapper>
                 <BrowserRouter>
-                    <Sidebar />
+                    <Sidebar
+                        isDesktop={isDesktop}
+                        mobileOpen={navOpen}
+                        onClose={() => setNavOpen(false)}
+                    />
                     <PageWrapper className="page-wrapper">
-                        <Header />
+                        <Header onMenuClick={isDesktop ? null : () => setNavOpen(true)} />
                         <Container sx={{ maxWidth: "100%!important" }}>
                             <Box sx={{ minHeight: "calc(100vh - 170px)" }}>
                                 <AppProviders>
@@ -56,6 +63,14 @@ const App: React.FC = () => {
                                         <Route path="/brands" element={<Brands />} />
                                         <Route path="/products" element={<Products />} />
                                         <Route path="/transactions" element={<Transactions />} />
+                                        <Route
+                                            path="/transactions/new"
+                                            element={<TransactionWorkspace />}
+                                        />
+                                        <Route
+                                            path="/transactions/:id"
+                                            element={<TransactionWorkspace />}
+                                        />
                                         <Route path="/settings" element={<Settings />} />
                                     </Routes>
                                 </AppProviders>

@@ -1,6 +1,7 @@
 import { FC, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import Breadcrumb from "../common/Breadcrumb";
-import { Card, CardContent, Grid } from "@mui/material";
+import { Button, Card, CardContent, Grid } from "@mui/material";
 import { Stack } from "@mui/system";
 import TableCallToActionButton from "../common/TableCallToActionButton";
 import Box from "@mui/material/Box";
@@ -49,6 +50,7 @@ const emptyTransaction: TransactionJson = {
 };
 
 export const Transactions: FC = () => {
+    const navigate = useNavigate();
     const [filters, setFilters] = useState<FilterProps>({
         searchTerm: "",
         type: null,
@@ -126,16 +128,25 @@ export const Transactions: FC = () => {
                             spacing={{ xs: 1, sm: 2, md: 4 }}
                         >
                             <TransactionsFilter filters={filters} setFilters={setFilters} />
-                            <TableCallToActionButton
-                                fullwidth={false}
-                                callToActionText="Add Transaction"
-                                callToActionFunction={() =>
-                                    transactionDialog.openDialog(
-                                        ModalTypeEnum.ADD,
-                                        emptyTransaction,
-                                    )
-                                }
-                            />
+                            <Stack direction="row" spacing={1} alignItems="center">
+                                {/* The classic dialog stays reachable until R1-20. */}
+                                <Button
+                                    variant="outlined"
+                                    onClick={() =>
+                                        transactionDialog.openDialog(
+                                            ModalTypeEnum.ADD,
+                                            emptyTransaction,
+                                        )
+                                    }
+                                >
+                                    Add (classic)
+                                </Button>
+                                <TableCallToActionButton
+                                    fullwidth={false}
+                                    callToActionText="New Transaction"
+                                    callToActionFunction={() => navigate("/transactions/new")}
+                                />
+                            </Stack>
                         </Stack>
                         <Box sx={{ overflowX: "auto" }} mt={3}>
                             <TransactionsList

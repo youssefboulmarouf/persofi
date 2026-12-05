@@ -15,6 +15,18 @@ export const fetchTransactions = async (): Promise<TransactionJson[]> => {
     return res.json();
 };
 
+/** One transaction, or null when no transaction has that id. */
+export const fetchTransaction = async (id: number): Promise<TransactionJson | null> => {
+    const res = await fetch(`${process.env.REACT_APP_API_BASE_URL}/api/transactions/${id}`);
+    if (res.status === 404) {
+        return null;
+    }
+    if (!res.ok) {
+        throw await apiError(res, "Failed to load the transaction");
+    }
+    return res.json();
+};
+
 export const createTransaction = async (
     transactionJson: TransactionJson,
 ): Promise<TransactionJson> => {

@@ -23,6 +23,7 @@ If this file and the docs disagree, the docs win; update this file.
 
 - Backend tests (authoritative): `scripts/run-backend-tests.sh` from repo root. Spins up a disposable MySQL on tmpfs, migrates, seeds, runs Jest serially, cleans up. Needs Docker.
 - Quality gates (run in both `app/` and `client/`): `npm run lint`, `npm run typecheck`, `npm run format:check`, `npm run build`. Lint fails on errors only; warnings exist. CRA may treat warnings as errors under `CI=true`.
+- Client tests: `cd client && CI=true npx react-scripts test --watchAll=false` (React Testing Library; mock `fetch`. `client/package.json` maps React Router 7 to its CommonJS build for CRA's Jest).
 - Run app: `docker compose --file docker-compose.dev.yml up --build`.
 - New migration: `cd app && npm run init-db` (wraps `prisma migrate dev`).
 
@@ -30,7 +31,7 @@ If this file and the docs disagree, the docs win; update this file.
 
 - **M0 stabilization (STAB-001..006): complete.** Don't re-create it as backlog work.
 - **R1A / Phase 1 tasks R1-01..R1-10: complete** (posting matrix, decimal money, effect calculator, atomic/race-safe posting under READ COMMITTED + row locks, Save & Process endpoints with `Idempotency-Key`, refund limits, error contract with `code`/`field`, full posting-matrix coverage over HTTP).
-- **Phase 1 gate: signed off 2026-12-04.** R1-11 baseline recorded 2026-12-05 (Measurements in `docs/tasks/TASKS_RELEASE_1.md`; rerun API timings with `scripts/measure-api-timings.sh`). Next: R1-12.
+- **Phase 1 gate: signed off 2026-12-04.** R1-11 baseline recorded 2026-12-05 (Measurements in `docs/tasks/TASKS_RELEASE_1.md`; rerun API timings with `scripts/measure-api-timings.sh`). R1-12 workspace route done 2026-12-05. Next: R1-13.
 - Integration tests pin transaction and starting-balance dates (e.g. 2030-01-01 / 2030-01-15). Mixing a hardcoded posting date with `new Date()` balances fails later as `BACKDATED_TRANSACTION`.
 - Then R1B manual entry rescue (steps 5–9), R2A receipt foundation (10–15), R2B reconciliation/aliases (16–20), R3 measured optimization (21–23).
 - Work item IDs referenced in the plan: FIN-*, DOM-*, REC-*, AUTH-*, SPIKE-001 (see plan §8 for mapping).

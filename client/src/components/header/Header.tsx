@@ -8,7 +8,12 @@ import Box from "@mui/material/Box";
 import { Stack } from "@mui/system";
 import Profile from "./Profile";
 
-const Header: React.FC = () => {
+interface HeaderProps {
+    /** Shown on narrow screens only, where the sidebar is a drawer; null hides the button. */
+    onMenuClick: (() => void) | null;
+}
+
+const Header: React.FC<HeaderProps> = ({ onMenuClick }) => {
     const AppBarStyled = styled(AppBar)(({ theme }) => ({
         boxShadow: "none",
         background: theme.palette.background.paper,
@@ -24,9 +29,11 @@ const Header: React.FC = () => {
     return (
         <AppBarStyled position="sticky" color="default">
             <ToolbarStyled>
-                <IconButton color="inherit">
-                    <MenuIcon />
-                </IconButton>
+                {onMenuClick && (
+                    <IconButton color="inherit" aria-label="Open navigation" onClick={onMenuClick}>
+                        <MenuIcon />
+                    </IconButton>
+                )}
                 <Box flexGrow={1} />
                 <Stack spacing={1} direction="row" alignItems="center">
                     <Profile />

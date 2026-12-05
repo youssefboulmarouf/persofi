@@ -28,6 +28,9 @@ import {
 } from "../../model/PersofiModels";
 import RefundExpenseButton from "../common/buttons/RefundExpenseButton";
 import ProcessTransactionButton from "../common/buttons/ProcessTransactionButton";
+import IconActionButton from "../common/buttons/IconActionButton";
+import OpenInNewIcon from "@mui/icons-material/OpenInNew";
+import { useNavigate } from "react-router-dom";
 
 interface TransactionsListProps {
     transactions: TransactionJson[];
@@ -48,6 +51,7 @@ export const TransactionsList: React.FC<TransactionsListProps> = ({
     processTransaction,
     isLoading,
 }) => {
+    const navigate = useNavigate();
     const paginationController = usePaginationController<TransactionJson>(transactions);
     const [openRows, setOpenRows] = useState<Record<number, boolean>>({});
 
@@ -170,6 +174,13 @@ export const TransactionsList: React.FC<TransactionsListProps> = ({
                             <TableCell>{tx.grandTotal === 0 ? tx.amount : tx.grandTotal}</TableCell>
 
                             <TableCell align="right">
+                                <IconActionButton
+                                    tooltip="Open in workspace"
+                                    aria-label={`Open transaction ${tx.id}`}
+                                    onClick={() => navigate(`/transactions/${tx.id}`)}
+                                    icon={<OpenInNewIcon />}
+                                    iconSize={22}
+                                />
                                 {tx.type === TransactionTypeEnum.EXPENSE ? (
                                     <RefundExpenseButton
                                         tooltipText={"Refund Transaction"}

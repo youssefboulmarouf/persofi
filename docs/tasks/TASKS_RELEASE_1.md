@@ -324,15 +324,24 @@ Plan: Step 9, 22. Depends on: nothing. Can start in parallel with Phase 1.
 - [x] Record the transaction list load time and the create/process mutation times at the current data volume. There is no retained database on this machine, so the volume is `app/prisma/seed_transactions_with_inits.sql` (104 transactions, 191 items) loaded into a disposable database. Load at larger volumes is deferred (single user; pagination stays in R3).
 - [x] Save the numbers in this file under "Measurements" so R1-21 can compare against them. `scripts/measure-api-timings.sh` reproduces the API numbers.
 
-### [ ] R1-12 — Transaction Workspace Route (M)
+### [x] R1-12 — Transaction Workspace Route (M)
 
 Plan: Step 5 / DOM-008 (quick-entry portion). Depends on: nothing. Can start in parallel with Phase 1.
 
-- Add routes such as `/transactions/new` and `/transactions/:id` that render a full-width, responsive workspace instead of a dialog.
-- Primary actions are **Manual Entry** and **Scan Receipt**. Scan Receipt is shown disabled with a "coming in Release 2" hint.
-- Expense is the default type. The other types sit behind a compact selector.
-- The same workspace is used to edit drafts and to view processed transactions (read-only, with a Refund action for processed expenses).
-- `TransactionDialog`, `TransactionItemDialog` and `TransactionRefundDialog` stay reachable until R1-20.
+- [x] Add routes such as `/transactions/new` and `/transactions/:id` that render a full-width, responsive workspace instead of a dialog.
+  - Both routes render `components/transaction/workspace/TransactionWorkspace.tsx`. The list's **New Transaction** button and each row's **Open** action lead there.
+  - An id that isn't a positive safe integer (letters, 0, or digits past `Number.MAX_SAFE_INTEGER`, which would round to another id or to Infinity), or that the server answers with 404, shows "not found" without calling the API for that id. A load failure shows the server's message with **Retry**.
+  - Checked in headless Chrome at 1440 px and 390 px. On phones the app shell used to keep the 270 px sidebar open on every page, and the ☰ button did nothing. The sidebar is now a drawer below the `md` breakpoint, opened by ☰ and closed after you pick a page (separate commit).
+  - Tests: `TransactionWorkspace.test.tsx` covers ?type=, not-found, the load failure with retry, back to the list and the row's Open action. `Sidebar.test.tsx` covers the drawer.
+- [x] Primary actions are **Manual Entry** and **Scan Receipt**. They form an entry-mode choice (a radio group), not buttons. Manual Entry is shown selected, the only mode in Release 1. Scan Receipt is unavailable, with "Coming in Release 2." as its accessible description. Test: "shows Manual Entry as the selected mode, and Scan Receipt unavailable with the reason".
+- [x] Expense is the default type. The other types sit behind a compact selector: one "Type" select listing Expense (selected by default), Income, Transfer and Credit payment, the same types the classic dialog offers. Refunds start from a processed expense, and starting balances from account setup; R1-16 decides where those live. `?type=` can preselect a type. Tests: "offers every type in one select, with Expense selected by default" and "starts as the type in ?type=…".
+- [x] The same workspace is used to edit drafts and to view processed transactions (read-only, with a Refund action for processed expenses).
+  - A draft shows its fields, totals and items, plus **Edit in classic form**. Editing in the workspace itself arrives with R1-13 and R1-17.
+  - A processed transaction is marked read-only and offers no edit. **Refund** appears only on processed expenses and opens the existing refund dialog.
+  - Tests: the draft, processed-expense and processed-income cases.
+- [x] `TransactionDialog`, `TransactionItemDialog` and `TransactionRefundDialog` stay reachable until R1-20. The list keeps **Add (classic)**, edit, delete and refund; the workspace opens the classic form for new entries and drafts. Test: "keeps the classic form reachable".
+
+Verification (2026-12-05): 20 client tests pass (the first in the client; `src/setupTests.ts` and a Jest `moduleNameMapper` in `client/package.json` let CRA's Jest load React Router 7). Lint (0 errors; the 70 warnings were all there before), typecheck, format and build pass in `client/`. Eight behaviours were broken on purpose and the tests caught each one: Scan Receipt enabled; Refund offered on any processed type; route ids not validated; ids past the safe integer range accepted; a default type other than Expense; a 404 treated as an error; the drawer not closing after navigation; the drawer always open.
 
 ### [ ] R1-13 — Quick Expense Entry (M)
 

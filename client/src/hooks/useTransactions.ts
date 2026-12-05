@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
     fetchTransactions,
+    fetchTransaction,
     createTransaction,
     updateTransaction,
     deleteTransaction,
@@ -12,6 +13,15 @@ export const useTransactions = () => {
     return useQuery({
         queryKey: ["transactions"],
         queryFn: fetchTransactions,
+    });
+};
+
+/** One transaction for the workspace; `id` null means a new transaction, so nothing is fetched. */
+export const useTransaction = (id: number | null) => {
+    return useQuery({
+        queryKey: ["transactions", id],
+        queryFn: () => fetchTransaction(id as number),
+        enabled: id !== null,
     });
 };
 
