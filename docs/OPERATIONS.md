@@ -93,6 +93,21 @@ To verify cleanup after a forced failure:
 
 The command should return 23 and leave no Compose project whose name starts with persofi-tests-.
 
+## API Timings
+
+From the repository root:
+
+    scripts/measure-api-timings.sh
+
+This reproduces the R1-11 baseline in `docs/tasks/TASKS_RELEASE_1.md` (Measurements), so R1-21 can compare like for like. It uses the same disposable Compose stack as the tests:
+
+- it loads `app/prisma/seed_transactions_with_inits.sql` after creating the accounts it expects (ids 1–3);
+- it starts the API from `dist/` inside the test container, with no ports exposed;
+- it times each call over HTTP: 30 runs after 3 warm-up calls, reporting the median, p95 and max;
+- it removes everything on exit.
+
+It never connects to a retained database.
+
 ## Quality Commands
 
 Backend:

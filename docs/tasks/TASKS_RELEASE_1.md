@@ -316,13 +316,13 @@ Signed off 2026-12-04.
 
 Goal: entering and processing a simple expense takes under 20 seconds, with no nested item dialogs. The existing dialogs stay until parity is verified (R1-20).
 
-### [ ] R1-11 — Baseline Measurements (S)
+### [x] R1-11 — Baseline Measurements (S)
 
 Plan: Step 9, 22. Depends on: nothing. Can start in parallel with Phase 1.
 
-- Time how long a simple expense and an itemized expense take to enter and process with the current dialogs.
-- Record the transaction list load time and the create/process mutation times at the current data volume.
-- Save the numbers in this file under "Measurements" so R1-21 can compare against them.
+- [x] Time how long a simple expense and an itemized expense take to enter and process with the current dialogs. These are the user's own times from daily use (2026-12-05), not stopwatch runs; see "Entry with the current dialogs" under Measurements.
+- [x] Record the transaction list load time and the create/process mutation times at the current data volume. There is no retained database on this machine, so the volume is `app/prisma/seed_transactions_with_inits.sql` (104 transactions, 191 items) loaded into a disposable database. Load at larger volumes is deferred (single user; pagination stays in R3).
+- [x] Save the numbers in this file under "Measurements" so R1-21 can compare against them. `scripts/measure-api-timings.sh` reproduces the API numbers.
 
 ### [ ] R1-12 — Transaction Workspace Route (M)
 
@@ -452,9 +452,39 @@ Receipt upload and extraction (Release 2), server pagination (R3 unless measured
 
 ## Measurements
 
-| Metric | Baseline (R1-11) | Release 1 (R1-21) | Target |
+| Metric | Baseline (R1-11, 2026-12-05) | Release 1 (R1-21) | Target |
 |---|---|---|---|
-| Simple expense, open → processed | | | < 20 s |
-| Itemized expense (5 items) | | | — |
-| Transaction list load | | | — |
-| Create / process mutation | | | — |
+| Simple expense, open → processed | ~30 s (one item that already exists; an item is required, see below) | | < 20 s |
+| Expense with a product that doesn't exist yet | Entry is lost and restarted from scratch after creating the product | | No restart |
+| Itemized expense | Up to 5–7 min for ~20 items (5 items not timed separately) | | — |
+| Transaction list load | 21.6 ms median, 43.9 ms p95 (104 transactions, 56.5 KiB) | | — |
+| Create / process mutation | Create 18.9 ms (1 item) / 20.0 ms (5 items) median; process 26.2 ms median, 44.3 ms p95 | | — |
+| UI save / process incl. refetch | Save + list refetch 54.8 ms; process + list and balances refetch 70.4 ms (medians) | | — |
+
+### Entry with the current dialogs
+
+Entry times are the user's reported times from daily use. If R1-21 uses a stopwatch, it should also re-time the old flow, or compare against these as estimates. The flow, from the code:
+
+- **An expense needs at least one item.** Subtotal is a read-only label summed from the item rows (`ExpenseForm.tsx`), so an expense without items has subtotal 0 and the backend rejects it. R1-13 removes this.
+- **Minimum interactions for a one-item expense: about 11 across two dialogs and the list.**
+  - Add (1), pay account (2), Add Item (1), product (2), unit price (1), item confirm (1), save (1);
+  - then find the row in the list and click Process (1);
+  - plus quantity, variant, store, person or tax when they're needed.
+  - Each further item reopens the item dialog: about 6 more interactions.
+- **Missing product or variant restarts the entry.** The item dialog can only pick existing categories, products and variants. Leaving to create one (Cancel, clicking outside the modal, or opening Products) clears the whole transaction form (`TransactionDialog.emptyForm`). R1-15 has to allow creating these inline or keep the draft.
+
+### API timings
+
+Run `scripts/measure-api-timings.sh` from the repo root (needs Docker; about 2 minutes). It builds the test image and starts a disposable MySQL. It then loads the seed SQL after creating accounts 1–3, starts the API from `dist/`, and times each call over HTTP: 30 runs after 3 warm-up calls. It never touches a retained database. Three runs on 2026-12-05 agreed within a few ms; the table above uses the last one.
+
+| Call | Median | p95 | Max |
+|---|---|---|---|
+| GET /api/transactions (list load) | 21.6 | 43.9 | 68.1 |
+| GET /api/balances | 3.5 | 5.0 | 5.3 |
+| POST /api/transactions (draft, 1 item) | 18.9 | 28.8 | 44.6 |
+| POST /api/transactions (draft, 5 items) | 20.0 | 36.1 | 38.0 |
+| POST /api/transactions/:id/process | 26.2 | 44.3 | 51.5 |
+| Create draft + list refetch (UI save) | 54.8 | 101.5 | 111.0 |
+| Process + list and balances refetch (UI process) | 70.4 | 105.6 | 106.7 |
+
+Times in ms. The API is not the bottleneck: a full save or process round trip is about 0.1 s of the ~30 s entry.
