@@ -21,7 +21,7 @@ The detailed tasks and acceptance criteria are in [EXECUTION_PLAN.md](EXECUTION_
 | Stage | Status | Outcome |
 |---|---|---|
 | M0 - Repository stabilization | Complete | Recoverable baseline, migrations, test harness, quality gates, environment contract, shared Prisma client |
-| R1A - Financial guardrails | Complete (gate signed off 2026-12-05) | Deterministic, atomic, retry-safe transaction processing |
+| R1A - Financial guardrails | Complete (gate signed off 2026-12-04) | Deterministic, atomic, retry-safe transaction processing |
 | R1B - Manual entry rescue | Next | Quick expense entry, optional inline items, Save Draft, Save & Process |
 | R2A - Receipt foundation | Planned | Hosted extraction into strict, editable drafts |
 | R2B - Receipt trust and learning | Planned | Reconciliation, duplicate detection, aliases, atomic confirmation |

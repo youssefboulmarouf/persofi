@@ -650,6 +650,7 @@ describe("refunds through Save & Process", () => {
     it("processes only one of two parallel create-and-process refunds that exceed the original", async () => {
         const original = await processedExpense(50);
         const before = Number(await latest(debit));
+        const countsBefore = await counts();
         const [winnerKey, loserKey] = [newKey("refund-a"), newKey("refund-b")];
 
         // Hold the first refund after it has locked the original, before its refund check.
@@ -691,5 +692,13 @@ describe("refunds through Save & Process", () => {
         expect(refunds.map((refund) => refund.id)).toEqual([winner.body.id]);
         expect(await prisma.idempotencyRecord.findUnique({ where: { key: loserKey } })).toBeNull();
         expect(await latest(debit)).toBe((before + 30).toFixed(2));
+        // Only the winner wrote: one transaction, one balance row, one record, and no items.
+        expect(await prisma.balance.count({ where: { transactionId: winner.body.id } })).toBe(1);
+        expect(await counts()).toEqual({
+            transactions: countsBefore.transactions + 1,
+            items: countsBefore.items,
+            balances: countsBefore.balances + 1,
+            records: countsBefore.records + 1,
+        });
     });
 });

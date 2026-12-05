@@ -171,17 +171,9 @@ async function post(mode: Mode, body: object): Promise<Attempt> {
 
     // The other two modes start from a stored draft.
     const draftBody = mode === "process" ? body : expense(scratch, 1, 0);
-    const beforeDraft = await counts();
     const created = await request(app).post("/api/transactions").send(draftBody);
-    if (mode === "process" && created.status !== 201) {
-        // Rejected before there was anything to process: nothing may have been inserted.
-        return {
-            status: created.status,
-            body: created.body,
-            transactionId: null,
-            assertUntouched: async () => expect(await counts()).toEqual(beforeDraft),
-        };
-    }
+    // Every matrix rule is a posting rule, so the draft endpoint must accept each body; the
+    // rejection under test then has to come from the posting endpoint itself.
     expect(created.status).toBe(201);
     const id: number = created.body.id;
     const stored = await snapshot(id);

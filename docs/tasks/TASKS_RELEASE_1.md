@@ -291,7 +291,7 @@ Plan: Step 4 / FIN-008 essentials. Depends on: R1-02 … R1-09-A. Can be written
   - `transactions.integration.test.ts`: the two status-only rejection tests now also assert `ACCOUNT_TYPE_NOT_ALLOWED`, no balance rows and an unprocessed draft, and a test name that said 400 now says 409.
   - `saveAndProcess.integration.test.ts`: dates pinned. It hardcoded postings to 2026-11-12 against starting balances dated "today", so from 2026-11-13 on every posting failed as `BACKDATED_TRANSACTION`.
 
-Verification (2026-12-05): 423 backend tests pass in 19 suites; lint, typecheck, format and build pass in `app/` and `client/`. Each protection was broken on purpose and the new tests caught it:
+Verification (2026-12-04): 423 backend tests pass in 19 suites; lint, typecheck, format and build pass in `app/` and `client/`. Each protection was broken on purpose and the new tests caught it:
 - Credit expense sign flipped → "Expense paid from Credit" fails through all three endpoints;
 - Transfer counterparty account-type check removed → 9 "Transfer … → Credit" rejections fail;
 - `processed: false` condition removed from the processing claim → the forced double-process test fails;
@@ -300,7 +300,7 @@ Verification (2026-12-05): 423 backend tests pass in 19 suites; lint, typecheck,
 
 ### Phase 1 Gate
 
-Signed off 2026-12-05.
+Signed off 2026-12-04.
 
 - [x] A failed operation leaves no partial transaction, item or balance state. There is an injected-failure rollback test for each of the five writes (listed under R1-10). Every rejected matrix cell in `postingMatrix` also asserts that counts and balances are unchanged.
 - [x] Repeating the same process, create-and-process or update-and-process request cannot apply balances twice. Covered by the `saveAndProcess` replay tests (200, nothing written), the keyed `POST /:id/process` replay, unkeyed repeats returning `TRANSACTION_PROCESSED`, and the forced double-process tests in `retryAndRollback`.
@@ -308,7 +308,7 @@ Signed off 2026-12-05.
 - [x] Concurrent postings on the same account, and concurrent refunds of the same expense, can't lose balance effects or exceed the refundable amount. Covered by `processingConcurrency` (same account, opposite-direction transfers), `refunds` "processes only one of two parallel refunds" and `saveAndProcess` "processes only one of two parallel create-and-process refunds". All of them force a real lock wait, and the R1-09-A mutation checks show they catch a missing lock.
 - [x] Every supported transaction type passes deterministic posting tests. Covered by `BalanceEffects.test.ts` (unit) and `postingMatrix.integration.test.ts`, which runs all 58 matrix cells through all three posting endpoints.
 - [x] Processed transactions are immutable through every endpoint. `PUT /:id` and `DELETE /:id` are covered in `transactionWrites`, repeat `POST /:id/process` in `transactions`, `transactionWrites` and `saveAndProcess`, and `PUT /:id/process` in `saveAndProcess`. `POST /process` always creates a new row.
-- [x] `scripts/run-backend-tests.sh` and all quality gates are green. 423 tests in 19 suites; lint, typecheck, format and build pass in `app/` and `client/` (2026-12-05).
+- [x] `scripts/run-backend-tests.sh` and all quality gates are green. 423 tests in 19 suites; lint, typecheck, format and build pass in `app/` and `client/` (2026-12-04).
 
 ---
 
