@@ -118,20 +118,7 @@ const NewTransaction: FC = () => {
                             <TransactionTypeSelector value={type} onChange={setType} />
                         </Stack>
                         {type === TransactionTypeEnum.EXPENSE ? (
-                            <>
-                                <QuickExpenseForm />
-                                <Typography variant="body2" color="text.secondary" mt={3}>
-                                    Need item rows? They arrive here soon; until then,{" "}
-                                    <Button
-                                        size="small"
-                                        onClick={() => setClassicOpen(true)}
-                                        sx={{ verticalAlign: "baseline", p: 0, minWidth: 0 }}
-                                    >
-                                        use the classic form
-                                    </Button>
-                                    .
-                                </Typography>
-                            </>
+                            <QuickExpenseForm />
                         ) : (
                             <Alert
                                 severity="info"

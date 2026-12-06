@@ -14,10 +14,21 @@ import {
 } from "@mui/material";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import ExpandLessIcon from "@mui/icons-material/ExpandLess";
-import { AccountJson, PersonJson, StoreJson } from "../../../model/PersofiModels";
+import {
+    AccountJson,
+    BrandJson,
+    CategoryJson,
+    PersonJson,
+    StoreJson,
+} from "../../../model/PersofiModels";
 import { useAccounts } from "../../../hooks/useAccounts";
 import { useStores } from "../../../hooks/useStores";
 import { usePersons } from "../../../hooks/usePersons";
+import { useCategories } from "../../../hooks/useCategories";
+import { useProducts } from "../../../hooks/useProducts";
+import { useBrands } from "../../../hooks/useBrands";
+import { ItemInputs, ItemRows, VariantOption, inputId } from "./ItemRows";
+import { ItemErrors, ItemRow, allocationOf, buildItems, rowErrors } from "./itemRows";
 import { useAddTransaction, useTransactions } from "../../../hooks/useTransactions";
 import { rankByRecent, readRemembered, recentIds, remember } from "./entryDefaults";
 import {
@@ -41,8 +52,9 @@ const byName = <T extends { name: string; active: boolean }>(list: T[]) =>
 /**
  * Quick expense entry (R1-13): date, pay account and total are all it needs. Store, person,
  * tax and notes sit under "More details". The last pay account and person are remembered,
- * and recently used accounts and stores are listed first (R1-14). Save Draft is the basic save; R1-17 adds Save &
- * Process, idempotency keys and per-field server errors.
+ * and recently used accounts and stores are listed first (R1-14). Optional item rows split the
+ * subtotal inline (R1-15). Save Draft is the basic save; R1-17 adds Save & Process,
+ * idempotency keys and per-field server errors.
  */
 export const QuickExpenseForm: FC = () => {
     const navigate = useNavigate();
@@ -52,16 +64,44 @@ export const QuickExpenseForm: FC = () => {
     const { data: accountsData = [] } = accountsQuery;
     const { data: storesData = [] } = storesQuery;
     const { data: personsData = [] } = personsQuery;
+    const categoriesQuery = useCategories();
+    const productsQuery = useProducts();
+    const brandsQuery = useBrands();
     // A list that failed to load must say so; an empty picker alone looks like "no accounts".
     const failedLists = [
         { label: "accounts", query: accountsQuery },
         { label: "stores", query: storesQuery },
         { label: "people", query: personsQuery },
+        { label: "categories", query: categoriesQuery },
+        { label: "products", query: productsQuery },
+        { label: "brands", query: brandsQuery },
     ].filter((list) => list.query.isError);
     const accountsFailed = accountsQuery.isError;
     const accounts = useMemo(() => byName<AccountJson>(accountsData), [accountsData]);
     const stores = useMemo(() => byName<StoreJson>(storesData), [storesData]);
     const persons = useMemo(() => byName<PersonJson>(personsData), [personsData]);
+    const categories = useMemo(
+        () => byName<CategoryJson>(categoriesQuery.data ?? []),
+        [categoriesQuery.data],
+    );
+    const brands = useMemo(() => byName<BrandJson>(brandsQuery.data ?? []), [brandsQuery.data]);
+    const variants = useMemo<VariantOption[]>(
+        () =>
+            byName(productsQuery.data ?? []).flatMap((product) =>
+                product.variants
+                    .filter((variant) => variant.active)
+                    .map((variant) => ({
+                        id: variant.id,
+                        categoryId: product.categoryId,
+                        label: [
+                            product.name,
+                            variant.description ? ` — ${variant.description}` : "",
+                            ` (${variant.unitSize} ${variant.unitType})`,
+                        ].join(""),
+                    })),
+            ),
+        [productsQuery.data],
+    );
 
     // Recently used accounts and stores go first in their pickers (R1-14). If the transaction
     // list can't load, the pickers simply stay alphabetical.
@@ -103,6 +143,14 @@ export const QuickExpenseForm: FC = () => {
     const [showErrors, setShowErrors] = useState(false);
     const [detailsOpen, setDetailsOpen] = useState(false);
     const [saveError, setSaveError] = useState<string | null>(null);
+    const [rows, setRowsState] = useState<ItemRow[]>([]);
+    const setRows: typeof setRowsState = (update) => {
+        setRowsState(update);
+        setSaveError(null);
+    };
+    const nextRowKey = useRef(0);
+    const newRowKey = () => `row-${++nextRowKey.current}`;
+    const itemInputs: ItemInputs = useRef(new Map<string, HTMLInputElement>());
 
     const refs = {
         date: useRef<HTMLInputElement>(null),
@@ -129,6 +177,29 @@ export const QuickExpenseForm: FC = () => {
     const errors: QuickExpenseErrors = validateQuickExpense(shownInput);
     const shown = (field: QuickExpenseField) => (showErrors ? errors[field] : undefined);
     const { subtotalCents } = amountsOf(shownInput);
+
+    // Item rows by the same rule: a picked id counts only while its list still offers it.
+    const itemRefs = {
+        categoryIds: new Set(categories.map((c) => c.id)),
+        brandIds: new Set(brands.map((b) => b.id)),
+        variantLabels: new Map(variants.map((v) => [v.id, v.label])),
+    };
+    const shownRows = rows.map((row) => ({
+        ...row,
+        categoryId:
+            row.categoryId !== null && itemRefs.categoryIds.has(row.categoryId)
+                ? row.categoryId
+                : null,
+        variantId:
+            row.variantId !== null && itemRefs.variantLabels.has(row.variantId)
+                ? row.variantId
+                : null,
+        brandId: row.brandId !== null && itemRefs.brandIds.has(row.brandId) ? row.brandId : null,
+    }));
+    const itemErrors = new Map<string, ItemErrors>(
+        shownRows.map((row) => [row.key, rowErrors(row)]),
+    );
+    const allocation = allocationOf(subtotalCents, shownRows);
 
     // On open, focus the first required field that still needs a value. A remembered account
     // counts here even before the list confirms it, so focus starts on Total; if the account
@@ -157,9 +228,24 @@ export const QuickExpenseForm: FC = () => {
             setTimeout(() => refs[firstInvalid].current?.focus());
             return;
         }
+        const invalidRow = shownRows.find(
+            (row) => Object.keys(itemErrors.get(row.key) ?? {}).length,
+        );
+        if (invalidRow) {
+            // Item errors come after the main fields; show them and go to the first one.
+            setShowErrors(true);
+            const field = Object.keys(itemErrors.get(invalidRow.key)!)[0];
+            setTimeout(() =>
+                itemInputs.current.get(inputId(invalidRow.key, field as never))?.focus(),
+            );
+            return;
+        }
         submitting.current = true;
         try {
-            const saved = await addTransaction(buildQuickExpense(shownInput));
+            const saved = await addTransaction({
+                ...buildQuickExpense(shownInput),
+                items: buildItems(shownRows, itemRefs),
+            });
             remember({ payAccountId: shownInput.payAccountId, personId: shownInput.personId });
             navigate(`/transactions/${saved.id}`);
         } catch (error) {
@@ -335,6 +421,21 @@ export const QuickExpenseForm: FC = () => {
                             </Grid>
                         </Grid>
                     </Collapse>
+                </Grid>
+
+                <Grid size={12}>
+                    <ItemRows
+                        rows={rows}
+                        setRows={setRows}
+                        newKey={newRowKey}
+                        errors={itemErrors}
+                        showErrors={showErrors}
+                        allocation={allocation}
+                        categories={categories}
+                        variants={variants}
+                        brands={brands}
+                        inputs={itemInputs}
+                    />
                 </Grid>
 
                 {saveError && (

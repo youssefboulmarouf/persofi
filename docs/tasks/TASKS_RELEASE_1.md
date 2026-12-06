@@ -401,16 +401,47 @@ Plan: Step 6. Depends on: R1-13.
 
 Verification (2026-12-05): 82 client tests pass. Lint (0 errors; the 70 warnings were all there before), typecheck, format and build pass in `client/`. Seven rules were broken on purpose and the tests caught each one: remembered values not read; a stale remembered account kept; remembering before the save succeeds; account ranking not applied; store ranking not applied; storage read errors not caught; recency sorted oldest first. After the review fix, three more: the raw remembered ids validated and sent (the reported bug); the person not checked against its list; the unchecked person remembered.
 
-### [ ] R1-15 — Inline Optional Itemization (L)
+### [x] R1-15 — Inline Optional Itemization (L)
 
 Plan: Step 7. Depends on: R1-12, R1-03 (allocation logic).
 
-- Editable item rows: description, quantity, unit price, line total, category, variant, brand.
-- Row actions: add, duplicate, remove, and a quick-clear for all rows.
-- Recalculate line totals as you type. Show allocated, unallocated and the itemization status. Use the same rules as `computeAllocation`, either shared or mirrored and tested on both sides. Client values are display-only, computed in integer cents to avoid float drift; the backend result is authoritative.
-- A raw description with no mapping is allowed and kept.
-- Use stable client row IDs. Tab and Enter move through a row and create the next one.
-- An unallocated amount is informational only. It never blocks Save.
+Decisions:
+- **Unit price and line total follow each other.** Whichever the user typed last drives the other: typing a unit price sets line total = qty × price, and typing a line total sets unit price = line total ÷ qty, both rounded half-up to the cent. A receipt gives one or the other. When the division doesn't come out even (3 for 10.00 → 3.33), the row is marked for review, as the backend would mark it.
+- **Amounts are ≥ 0 and quantities > 0, at most 2 decimals** (the columns are Decimal(10,2)). Discount lines with negative amounts are not supported yet; lower the line total instead.
+- **Enter creates the next row; Tab doesn't.** Enter goes description → qty → unit price → line total → next row (added at the end). Tab follows the normal order through the row, including the pickers. **Add item (optional)** and **Clear items** sit below the rows, so Tab from the last row's Brand reaches them (review fix), and keyboard users can always leave the rows. There's no separate "Items" heading; the button's "(optional)" says it (user request). In a closed picker Enter also goes to the next row; in an open one it picks the option.
+- **Brand lists all active brands.** The client has no variant → brand link (the backend has a TODO for it), so the list isn't narrowed by variant.
+- Picking a variant fills in its product's category if the row has none. A blank description falls back to the variant's label when saving.
+
+- [x] Editable item rows: description, quantity, unit price, line total, category, variant, brand. Categories and variants offer only active entries. Tests: "sends the rows with the expense…", "offers only active categories and variants".
+- [x] Row actions: add, duplicate, remove, and **Clear items** for all rows, with **Undo**. Focus goes somewhere sensible after each action. Test: "duplicates and removes rows, and clears them all with undo".
+- [x] Line totals recalculate as you type. Allocated, unallocated and the status (Not itemized / Partly itemized / Needs review / Fully itemized) are shown against the subtotal (total − tax).
+  - `itemRows.ts` `allocationOf` mirrors the backend's `computeAllocation`, in integer cents (BigInt for qty × price). `itemRows.test.ts` repeats the cases of `app/tests/TransactionAllocation.test.ts`. The weighted case uses 0.45 instead of 0.455, because the column holds 2 decimals.
+  - Client values are display-only; the request carries the amounts and the backend decides.
+  - Tests: the `itemRows.test.ts` suites; "recalculates line totals as you type…", "marks items over the subtotal, or a line total that isn't qty × price, for review".
+- [x] A raw description with no mapping is kept as typed. Tests: "keeps a raw description that maps to nothing", and "MYSTERY SKU 4471" in "sends the rows with the expense…".
+- [x] Stable client row ids (`row-N`, never sent) are the React keys and the focus targets. Tests: "lets Tab run through a row and from the last row's Brand on to Add item" (which also checks that Tab adds no row); "keeps each row's identity (stable client ids)…", which checks that the same input element survives removing a row above it; "moves through a row with Enter and starts the next row, without submitting".
+- [x] An unallocated amount never blocks Save: rows that leave 19.52 unallocated save, and so do rows over the subtotal. Blank rows are left out. Rows that are filled in but incomplete (no description or variant, no amount, a bad quantity) block Save with the reason on the field. Focus goes to the first one, after the main fields' errors, and nothing is sent. Tests: "sends the rows with the expense…", "refuses incomplete rows…", "checks the main fields before the rows", "keeps the rows after a failed save".
+- Item ids follow the R1-14 rule: a category, variant or brand is sent only while its active list offers it (`buildItems`: "never sends an id the form's lists don't confirm"). If categories, products or brands fail to load, the form warns with Retry and still saves.
+- The "Need item rows? … use the classic form" link is gone from the workspace. The classic dialog stays reachable from the list (**Add (classic)**) until R1-20.
+
+Verification (2026-12-05):
+- 116 client tests pass. Lint (0 errors; the 70 warnings were all there before), typecheck, format and build pass in `client/`.
+- Ten rules were broken on purpose and the tests caught each one:
+  1. index keys instead of stable ids;
+  2. Enter in a row submitting the form;
+  3. Enter in an open picker moving on;
+  4. items over the subtotal not flagged;
+  5. a line mismatch not flagged;
+  6. truncating instead of rounding half-up;
+  7. a typed line total not driving the price;
+  8. incomplete rows not checked;
+  9. no variant-label fallback;
+  10. Undo not restoring.
+  11. After the review fix: **Add item** moved back above the rows.
+
+Open, outside this task:
+- The backend doesn't validate item quantity (`Number(body.quantity)`; a missing or negative one isn't rejected with a 400). The workspace always sends a valid one, but the API should check it too.
+- The saved-transaction view lists items but not allocation or status: the backend doesn't return `computeAllocation`.
 
 ### [ ] R1-16 — Other Transaction Types in the Workspace (M)
 

@@ -143,11 +143,13 @@ describe("/transactions/new", () => {
         expect(screen.getByRole("heading", { name: "Expense" })).toBeInTheDocument();
     });
 
-    it("shows the quick expense form for Expense, with the classic form still reachable", () => {
+    it("shows the quick expense form for Expense, with item rows inline instead of the classic form", () => {
         renderAt("/transactions/new");
-        expect(screen.getByRole("form", { name: "Quick expense" })).toBeInTheDocument();
-        fireEvent.click(screen.getByRole("button", { name: "use the classic form" }));
-        expect(screen.getByRole("dialog")).toHaveTextContent("Add Transaction");
+        const form = screen.getByRole("form", { name: "Quick expense" });
+        expect(
+            within(form).getByRole("button", { name: "Add item (optional)" }),
+        ).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: /classic form/ })).not.toBeInTheDocument();
     });
 
     it("keeps the classic form for the types the workspace can't enter yet", () => {
