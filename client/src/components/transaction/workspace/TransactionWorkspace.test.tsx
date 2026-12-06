@@ -70,7 +70,10 @@ function mockApi(extra: Record<string, Reply> = {}) {
     });
 }
 
-const Location = () => <div data-testid="location">{useLocation().pathname}</div>;
+const Location = () => {
+    const { pathname, search } = useLocation();
+    return <div data-testid="location">{pathname + search}</div>;
+};
 
 function renderAt(path: string) {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -152,14 +155,38 @@ describe("/transactions/new", () => {
         expect(screen.queryByRole("button", { name: /classic form/ })).not.toBeInTheDocument();
     });
 
-    it("keeps the classic form for the types the workspace can't enter yet", () => {
-        renderAt("/transactions/new?type=Income");
+    it.each([
+        ["Income", "Income"],
+        ["Transfer", "Transfer"],
+        ["Credit_Payment", "Credit payment"],
+    ])("enters %s in the workspace, with no classic form", (type, label) => {
+        renderAt(`/transactions/new?type=${type}`);
+        expect(screen.getByRole("form", { name: label })).toBeInTheDocument();
         expect(screen.queryByRole("form", { name: "Quick expense" })).not.toBeInTheDocument();
-        expect(
-            screen.getByText(/Income entry in this workspace is on its way/),
-        ).toBeInTheDocument();
-        fireEvent.click(screen.getByRole("button", { name: "Open classic form" }));
-        expect(screen.getByRole("dialog")).toHaveTextContent("Add Transaction");
+        expect(screen.queryByRole("button", { name: /classic/ })).not.toBeInTheDocument();
+    });
+
+    it("opens the refund form for ?type=Refund&refundOf=<id>, without the type selector", async () => {
+        mockApi({
+            "/api/transactions/5": { status: 200, body: transaction({ processed: true }) },
+            "/api/transactions/5/refundable": {
+                status: 200,
+                body: { transactionId: 5, grandTotal: 21.5, refunded: 0, remaining: 21.5 },
+            },
+        });
+        renderAt("/transactions/new?type=Refund&refundOf=5");
+        expect(screen.getByRole("heading", { name: "Refund" })).toBeInTheDocument();
+        expect(await screen.findByRole("form", { name: "Refund" })).toBeInTheDocument();
+        expect(screen.getByText("Refunding expense #5")).toBeInTheDocument();
+        expect(screen.queryByRole("combobox", { name: "Type" })).not.toBeInTheDocument();
+    });
+
+    it("falls back to Expense when the refund names no usable expense id", () => {
+        renderAt("/transactions/new?type=Refund&refundOf=abc");
+        expect(screen.getByRole("heading", { name: "Expense" })).toBeInTheDocument();
+        expect(fetchMock).not.toHaveBeenCalledWith(
+            expect.stringContaining("/api/transactions/abc"),
+        );
     });
 });
 
@@ -198,7 +225,9 @@ describe("/transactions/:id", () => {
         expect(within(items).getByText("9.00")).toBeInTheDocument();
 
         expect(screen.getByRole("button", { name: "Edit in classic form" })).toBeInTheDocument();
-        expect(screen.queryByRole("button", { name: "Refund" })).not.toBeInTheDocument();
+        // Neither the workspace refund (a link) nor the classic one (a button).
+        expect(screen.queryByRole("link", { name: /Refund/ })).not.toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: /Refund/ })).not.toBeInTheDocument();
         // A stored transaction's type is fixed here; the new-entry selectors don't appear.
         expect(screen.queryByRole("combobox", { name: "Other type" })).not.toBeInTheDocument();
     });
@@ -217,8 +246,25 @@ describe("/transactions/:id", () => {
         expect(
             screen.queryByRole("button", { name: "Edit in classic form" }),
         ).not.toBeInTheDocument();
-        fireEvent.click(screen.getByRole("button", { name: "Refund" }));
+        // The classic one-click refund stays until R1-17.
+        fireEvent.click(screen.getByRole("button", { name: "Refund now (classic)" }));
         expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    });
+
+    it("opens the workspace refund form from a processed expense's Refund", async () => {
+        mockApi({
+            "/api/transactions/5": { status: 200, body: transaction({ processed: true }) },
+            "/api/transactions/5/refundable": {
+                status: 200,
+                body: { transactionId: 5, grandTotal: 21.5, refunded: 0, remaining: 21.5 },
+            },
+        });
+        renderAt("/transactions/5");
+        fireEvent.click(await screen.findByRole("link", { name: "Refund" }));
+        expect(screen.getByTestId("location")).toHaveTextContent(
+            "/transactions/new?type=Refund&refundOf=5",
+        );
+        expect(await screen.findByRole("form", { name: "Refund" })).toBeInTheDocument();
     });
 
     it("offers no Refund on a processed transaction that isn't an expense", async () => {
@@ -243,7 +289,9 @@ describe("/transactions/:id", () => {
         expect(await screen.findByText("Processed · read-only")).toBeInTheDocument();
         expect(screen.getByText("1200.00")).toBeInTheDocument();
         expect(await screen.findByText("Chequing")).toBeInTheDocument();
-        expect(screen.queryByRole("button", { name: "Refund" })).not.toBeInTheDocument();
+        // Neither the workspace refund (a link) nor the classic one (a button).
+        expect(screen.queryByRole("link", { name: /Refund/ })).not.toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: /Refund/ })).not.toBeInTheDocument();
     });
 
     it("says when a transaction doesn't exist", async () => {

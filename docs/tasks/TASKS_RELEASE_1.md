@@ -443,13 +443,64 @@ Open, outside this task:
 - The backend doesn't validate item quantity (`Number(body.quantity)`; a missing or negative one isn't rejected with a 400). The workspace always sends a valid one, but the API should check it too.
 - The saved-transaction view lists items but not allocation or status: the backend doesn't return `computeAllocation`.
 
-### [ ] R1-16 — Other Transaction Types in the Workspace (M)
+### [x] R1-16 — Other Transaction Types in the Workspace (M)
 
 Plan: Step 5, exit criteria. Depends on: R1-12, R1-08.
 
-- Move the Income, Transfer, Credit Payment and Refund forms into the workspace, reusing the existing `transaction-forms/*` logic where it fits.
-- Refund shows the original transaction and the remaining refundable amount, and caps the input (R1-08).
-- Initial balance remains available where it lives today (account setup), or moves into the workspace. Decide which, and note the decision here.
+Decisions (2026-12-05, with the user):
+- **Starting balance stays in account setup.** An account gets its Init_Balance when it is created (`AccountDialog`). The workspace doesn't offer it.
+- **A workspace refund saves a draft**, like the other types, so the client never saves and processes in two calls (R1-17's rule). The classic dialog's one-click refund stays on the processed expense's page as **Refund now (classic)** until R1-17 adds Save & Process.
+- The refund limit mirrors the backend's: refund total ≤ remaining. The classic dialog's extra client-only caps (refund subtotal ≤ original subtotal, tax ≤ original tax) aren't backend rules and are not copied. Tax follows the expense rule (< total).
+
+- [x] Income, Transfer and Credit payment are entered in the workspace with one form, `AmountEntryForm` (pure rules in `otherTypes.ts`).
+  - Each account picker offers only the active account types the posting matrix §5 allows on that side:
+    - Income: Deposit to = Debit/Cash/Saving.
+    - Transfer: From and To = Debit/Cash/Saving.
+    - Credit payment: Pay from = Debit/Cash/Saving; Credit card = Credit.
+  - Transfer's source is disabled in its To list, and picking the same account on both sides is refused.
+  - The request carries the amount in `amount` and 0 for the expense totals; Income sends no pay account.
+  - It keeps the quick-expense patterns:
+    - focus on the first empty field;
+    - Enter submits;
+    - a synchronous duplicate-submit guard;
+    - the server's message on failure, with the form kept;
+    - accounts failing to load shown with Retry;
+    - a warning when no account fits a side;
+    - only accounts the pickers show are sent.
+  - The classic-form notice for these types is gone.
+  - Tests:
+    - `otherTypes.test.ts`: account sides per §5, validation, building.
+    - `OtherTypeForms.test.tsx`: the Income, Transfer, Credit payment, and "saving and loading problems" suites.
+    - `TransactionWorkspace.test.tsx`: "enters %s in the workspace, with no classic form".
+- [x] Refund shows the original transaction and the remaining refundable amount, and caps the input (R1-08).
+  - It is opened by **Refund** on a processed expense, at `/transactions/new?type=Refund&refundOf=<id>`.
+  - It shows the original (summary, items) and "X of Y is left to refund (Z already refunded). Draft refunds don't count until they are processed."
+  - Refund total is capped at the remaining amount ("Only X is left to refund", or "Nothing is left to refund"). **Refund all X** fills it in, tax is optional, and the subtotal is derived.
+  - The money goes back to the original's pay account, shown as "Goes back to"; store and person are kept.
+  - If the remaining amount can't load, a warning offers Retry and saving still works; the server's limit check decides and its message is shown.
+  - A draft or a non-expense, a missing id, or a load failure each get a message and no form. An unusable `refundOf` falls back to Expense without a request.
+  - Tests: the "Refund" suite in `OtherTypeForms.test.tsx`; the refunds suite in `otherTypes.test.ts`; "opens the refund form for ?type=Refund…", "falls back to Expense when the refund names no usable expense id", and "opens the workspace refund form from a processed expense's Refund" in `TransactionWorkspace.test.tsx`.
+- [x] Initial balance: decided to stay in account setup (see Decisions).
+
+Verification (2026-12-05):
+- 156 client tests pass. Lint (0 errors; the 70 warnings were all there before), typecheck, format and build pass in `client/`.
+- Twelve rules were broken on purpose and the tests caught each one:
+  1. Income offering a credit card;
+  2. the same account allowed on both sides;
+  3. Income sending a pay account;
+  4. no duplicate-submit guard (amount form);
+  5. no duplicate-submit guard (refund form);
+  6. the source not disabled in To;
+  7. the save error not shown;
+  8. the refund not capped;
+  9. the refund not going back to the original account;
+  10. a draft or non-expense accepted as the original;
+  11. Refund all filling the wrong amount;
+  12. `refundOf` not validated.
+- The exact request shapes were sent to the real API on a disposable database:
+  - Income, Transfer, Expense, Credit payment and a 14.99 refund (13.04 + 1.95) each returned 201 on create and 201 on process.
+  - Balances matched the posting matrix: Debit 1000 + 1500.50 − 250 − 10 = 2240.50; Cash 50 + 250 = 300; Credit 0 + 19.99 − 10 − 14.99 = −5.
+  - Refundable went 19.99 → 5.00, and a 6.00 refund was refused with 409 `REFUND_EXCEEDS_REMAINING`.
 
 ### [ ] R1-17 — Save Draft, Save & Process, and Error Recovery (M)
 

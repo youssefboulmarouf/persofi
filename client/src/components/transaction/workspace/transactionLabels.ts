@@ -10,9 +10,9 @@ export const TRANSACTION_TYPE_LABELS: Record<TransactionTypeEnum, string> = {
 };
 
 /**
- * Types a new transaction can start as, Expense (the default) first. Refunds start from a
- * processed expense, and starting balances from account setup, as in the classic dialog
- * (R1-16 revisits both).
+ * Types the selector offers for a new transaction, Expense (the default) first. A refund
+ * starts from a processed expense (its Refund button), and a starting balance stays in
+ * account setup, where an account gets it when created (R1-16 decision).
  */
 export const NEW_TRANSACTION_TYPES = [
     TransactionTypeEnum.EXPENSE,

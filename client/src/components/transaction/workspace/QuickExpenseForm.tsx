@@ -41,13 +41,7 @@ import {
     todayLocal,
     validateQuickExpense,
 } from "./quickExpense";
-
-/** "a", "a and b", "a, b and c". */
-const joinNames = (names: string[]) =>
-    names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
-
-const byName = <T extends { name: string; active: boolean }>(list: T[]) =>
-    list.filter((entry) => entry.active).sort((a, b) => a.name.localeCompare(b.name));
+import { byName, joinNames } from "./lists";
 
 /**
  * Quick expense entry (R1-13): date, pay account and total are all it needs. Store, person,

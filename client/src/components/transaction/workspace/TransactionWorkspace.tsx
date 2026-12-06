@@ -1,4 +1,4 @@
-import { FC, useMemo, useState } from "react";
+import { FC, useState } from "react";
 import { Link as RouterLink, useParams, useSearchParams } from "react-router-dom";
 import {
     Alert,
@@ -14,7 +14,7 @@ import {
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import Breadcrumb from "../../common/Breadcrumb";
 import LoadingComponent from "../../common/LoadingComponent";
-import { ModalTypeEnum, TransactionJson, TransactionTypeEnum } from "../../../model/PersofiModels";
+import { ModalTypeEnum, TransactionTypeEnum } from "../../../model/PersofiModels";
 import { useTransaction } from "../../../hooks/useTransactions";
 import { useAccounts } from "../../../hooks/useAccounts";
 import { useStores } from "../../../hooks/useStores";
@@ -26,25 +26,9 @@ import { EntryModeSelector } from "./EntryModeSelector";
 import { TransactionTypeSelector } from "./TransactionTypeSelector";
 import { TransactionSummary } from "./TransactionSummary";
 import { QuickExpenseForm } from "./QuickExpenseForm";
+import { AmountEntryForm } from "./AmountEntryForm";
+import { RefundForm } from "./RefundForm";
 import { NewTransactionType, TRANSACTION_TYPE_LABELS, newTypeFrom } from "./transactionLabels";
-
-const emptyTransaction = (type: TransactionTypeEnum): TransactionJson => ({
-    id: 0,
-    date: new Date(),
-    type,
-    notes: "",
-    processed: false,
-    items: [],
-    payAccountId: null,
-    counterpartyAccountId: null,
-    storeId: null,
-    personId: null,
-    refundOfId: null,
-    subtotal: 0,
-    taxTotal: 0,
-    grandTotal: 0,
-    amount: 0,
-});
 
 /** A positive integer id from the route, or null when the segment can't be one. */
 function parseId(raw: string | undefined): number | null {
@@ -61,9 +45,10 @@ const BackLink: FC = () => (
 );
 
 /**
- * Full-page transaction workspace: /transactions/new starts a transaction, /transactions/:id
- * opens a draft or a processed (read-only) one. The entry form itself arrives in R1-13 and
- * R1-16; until R1-20 the classic dialogs stay reachable from here and from the list.
+ * Full-page transaction workspace: /transactions/new starts a transaction (Expense by default,
+ * or ?type=...; a refund is ?type=Refund&refundOf=<expense id>), and /transactions/:id opens a
+ * draft or a processed (read-only) one. Until R1-20 the classic dialogs stay reachable for
+ * editing drafts, the one-click refund and from the list.
  */
 export const TransactionWorkspace: FC = () => {
     const { id: rawId } = useParams();
@@ -94,10 +79,11 @@ export const TransactionWorkspace: FC = () => {
 
 const NewTransaction: FC = () => {
     const [searchParams] = useSearchParams();
+    const refundOfId =
+        searchParams.get("type") === TransactionTypeEnum.REFUND
+            ? parseId(searchParams.get("refundOf") ?? undefined)
+            : null;
     const [type, setType] = useState<NewTransactionType>(newTypeFrom(searchParams.get("type")));
-    const [classicOpen, setClassicOpen] = useState(false);
-    // Stable per type: the classic dialog resets its form whenever this object changes.
-    const classicStart = useMemo(() => emptyTransaction(type), [type]);
 
     return (
         <Grid container spacing={3}>
@@ -107,30 +93,34 @@ const NewTransaction: FC = () => {
             <Grid size={12}>
                 <Card variant="outlined">
                     <CardContent>
-                        <Stack
-                            direction={{ xs: "column", sm: "row" }}
-                            spacing={2}
-                            justifyContent="space-between"
-                            alignItems={{ xs: "flex-start", sm: "center" }}
-                            mb={2}
-                        >
-                            <Typography variant="h5">{TRANSACTION_TYPE_LABELS[type]}</Typography>
-                            <TransactionTypeSelector value={type} onChange={setType} />
-                        </Stack>
-                        {type === TransactionTypeEnum.EXPENSE ? (
-                            <QuickExpenseForm />
+                        {refundOfId !== null ? (
+                            <>
+                                <Typography variant="h5" mb={2}>
+                                    {TRANSACTION_TYPE_LABELS[TransactionTypeEnum.REFUND]}
+                                </Typography>
+                                <RefundForm refundOfId={refundOfId} />
+                            </>
                         ) : (
-                            <Alert
-                                severity="info"
-                                action={
-                                    <Button color="inherit" onClick={() => setClassicOpen(true)}>
-                                        Open classic form
-                                    </Button>
-                                }
-                            >
-                                {TRANSACTION_TYPE_LABELS[type]} entry in this workspace is on its
-                                way. Until then, use the classic form.
-                            </Alert>
+                            <>
+                                <Stack
+                                    direction={{ xs: "column", sm: "row" }}
+                                    spacing={2}
+                                    justifyContent="space-between"
+                                    alignItems={{ xs: "flex-start", sm: "center" }}
+                                    mb={2}
+                                >
+                                    <Typography variant="h5">
+                                        {TRANSACTION_TYPE_LABELS[type]}
+                                    </Typography>
+                                    <TransactionTypeSelector value={type} onChange={setType} />
+                                </Stack>
+                                {type === TransactionTypeEnum.EXPENSE ? (
+                                    <QuickExpenseForm />
+                                ) : (
+                                    // A fresh form per type: the account sides differ.
+                                    <AmountEntryForm key={type} type={type} />
+                                )}
+                            </>
                         )}
                     </CardContent>
                 </Card>
@@ -138,12 +128,6 @@ const NewTransaction: FC = () => {
             <Grid size={12}>
                 <BackLink />
             </Grid>
-            <TransactionDialog
-                selectedTransaction={classicStart}
-                dialogType={ModalTypeEnum.ADD}
-                openDialog={classicOpen}
-                closeDialog={() => setClassicOpen(false)}
-            />
         </Grid>
     );
 };
@@ -211,9 +195,22 @@ const ExistingTransaction: FC<{ id: number }> = ({ id }) => {
                             </Stack>
                             <Stack direction="row" spacing={1}>
                                 {canRefund && (
-                                    <Button variant="contained" onClick={() => setRefundOpen(true)}>
-                                        Refund
-                                    </Button>
+                                    <>
+                                        <Button
+                                            variant="contained"
+                                            component={RouterLink}
+                                            to={`/transactions/new?type=${TransactionTypeEnum.REFUND}&refundOf=${transaction.id}`}
+                                        >
+                                            Refund
+                                        </Button>
+                                        {/* Saves and processes at once; R1-17 brings that to the workspace. */}
+                                        <Button
+                                            variant="outlined"
+                                            onClick={() => setRefundOpen(true)}
+                                        >
+                                            Refund now (classic)
+                                        </Button>
+                                    </>
                                 )}
                                 {!processed && (
                                     <Button variant="outlined" onClick={() => setClassicOpen(true)}>
