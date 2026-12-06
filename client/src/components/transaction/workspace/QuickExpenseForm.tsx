@@ -18,7 +18,8 @@ import { AccountJson, PersonJson, StoreJson } from "../../../model/PersofiModels
 import { useAccounts } from "../../../hooks/useAccounts";
 import { useStores } from "../../../hooks/useStores";
 import { usePersons } from "../../../hooks/usePersons";
-import { useAddTransaction } from "../../../hooks/useTransactions";
+import { useAddTransaction, useTransactions } from "../../../hooks/useTransactions";
+import { rankByRecent, readRemembered, recentIds, remember } from "./entryDefaults";
 import {
     QuickExpenseErrors,
     QuickExpenseField,
@@ -39,7 +40,8 @@ const byName = <T extends { name: string; active: boolean }>(list: T[]) =>
 
 /**
  * Quick expense entry (R1-13): date, pay account and total are all it needs. Store, person,
- * tax and notes sit under "More details". Save Draft is the basic save; R1-17 adds Save &
+ * tax and notes sit under "More details". The last pay account and person are remembered,
+ * and recently used accounts and stores are listed first (R1-14). Save Draft is the basic save; R1-17 adds Save &
  * Process, idempotency keys and per-field server errors.
  */
 export const QuickExpenseForm: FC = () => {
@@ -60,19 +62,43 @@ export const QuickExpenseForm: FC = () => {
     const accounts = useMemo(() => byName<AccountJson>(accountsData), [accountsData]);
     const stores = useMemo(() => byName<StoreJson>(storesData), [storesData]);
     const persons = useMemo(() => byName<PersonJson>(personsData), [personsData]);
+
+    // Recently used accounts and stores go first in their pickers (R1-14). If the transaction
+    // list can't load, the pickers simply stay alphabetical.
+    const { data: transactions } = useTransactions();
+    const rankedAccounts = useMemo(
+        () =>
+            rankByRecent(
+                accounts,
+                recentIds(transactions ?? [], (t) => t.payAccountId),
+            ),
+        [accounts, transactions],
+    );
+    const rankedStores = useMemo(
+        () =>
+            rankByRecent(
+                stores,
+                recentIds(transactions ?? [], (t) => t.storeId),
+            ),
+        [stores, transactions],
+    );
     const { mutateAsync: addTransaction, isPending: saving } = useAddTransaction();
     // Set synchronously on submit: `saving` only updates on the next render, so two quick
     // submits could otherwise both start a request.
     const submitting = useRef(false);
 
-    const [input, setInput] = useState<QuickExpenseInput>({
-        date: todayLocal(),
-        payAccountId: null,
-        total: "",
-        tax: "",
-        storeId: null,
-        personId: null,
-        notes: "",
+    // Start from the pay account and person of the last saved expense (R1-14).
+    const [input, setInput] = useState<QuickExpenseInput>(() => {
+        const last = readRemembered();
+        return {
+            date: todayLocal(),
+            payAccountId: last.payAccountId,
+            total: "",
+            tax: "",
+            storeId: null,
+            personId: last.personId,
+            notes: "",
+        };
     });
     const [showErrors, setShowErrors] = useState(false);
     const [detailsOpen, setDetailsOpen] = useState(false);
@@ -86,11 +112,27 @@ export const QuickExpenseForm: FC = () => {
     };
     const fieldOrder: QuickExpenseField[] = ["date", "payAccountId", "total", "tax"];
 
-    const errors: QuickExpenseErrors = validateQuickExpense(input);
-    const shown = (field: QuickExpenseField) => (showErrors ? errors[field] : undefined);
-    const { subtotalCents } = amountsOf(input);
+    // The pickers only show an id that matches a loaded, active entry. A remembered id
+    // counts only once its list has loaded and confirmed it (R1-14): until then, or if it was
+    // deactivated, deleted or its list failed, it is treated as unset, so validation, the
+    // request and what gets remembered all match what the form shows.
+    const selectedAccount = accounts.find((a) => a.id === input.payAccountId) ?? null;
+    const selectedStore = stores.find((s) => s.id === input.storeId) ?? null;
+    const selectedPerson = persons.find((p) => p.id === input.personId) ?? null;
+    const shownInput: QuickExpenseInput = {
+        ...input,
+        payAccountId: selectedAccount?.id ?? null,
+        storeId: selectedStore?.id ?? null,
+        personId: selectedPerson?.id ?? null,
+    };
 
-    // On open, focus the first required field that still needs a value.
+    const errors: QuickExpenseErrors = validateQuickExpense(shownInput);
+    const shown = (field: QuickExpenseField) => (showErrors ? errors[field] : undefined);
+    const { subtotalCents } = amountsOf(shownInput);
+
+    // On open, focus the first required field that still needs a value. A remembered account
+    // counts here even before the list confirms it, so focus starts on Total; if the account
+    // turns out to be unusable, the picker stays empty and submitting points the user to it.
     useEffect(() => {
         const empty = validateQuickExpense(input);
         const first = (["date", "payAccountId", "total"] as const).find((field) => empty[field]);
@@ -117,7 +159,8 @@ export const QuickExpenseForm: FC = () => {
         }
         submitting.current = true;
         try {
-            const saved = await addTransaction(buildQuickExpense(input));
+            const saved = await addTransaction(buildQuickExpense(shownInput));
+            remember({ payAccountId: shownInput.payAccountId, personId: shownInput.personId });
             navigate(`/transactions/${saved.id}`);
         } catch (error) {
             submitting.current = false;
@@ -128,10 +171,9 @@ export const QuickExpenseForm: FC = () => {
         }
     };
 
-    const selectedAccount = accounts.find((a) => a.id === input.payAccountId) ?? null;
-    const selectedStore = stores.find((s) => s.id === input.storeId) ?? null;
-    const selectedPerson = persons.find((p) => p.id === input.personId) ?? null;
-    const hasDetails = Boolean(input.storeId || input.personId || input.tax || input.notes);
+    const hasDetails = Boolean(
+        shownInput.storeId || shownInput.personId || input.tax || input.notes,
+    );
 
     return (
         <Box component="form" noValidate onSubmit={onSubmit} aria-label="Quick expense">
@@ -174,7 +216,10 @@ export const QuickExpenseForm: FC = () => {
                 </Grid>
                 <Grid size={{ xs: 12, sm: 4 }}>
                     <Autocomplete
-                        options={accounts}
+                        options={rankedAccounts.options}
+                        groupBy={(account) =>
+                            rankedAccounts.isRecent(account) ? "Recent" : "All accounts"
+                        }
                         value={selectedAccount}
                         onChange={(_e, account) => set("payAccountId", account?.id ?? null)}
                         getOptionLabel={(account) => account.name}
@@ -224,7 +269,10 @@ export const QuickExpenseForm: FC = () => {
                         <Grid container spacing={2} mt={1}>
                             <Grid size={{ xs: 12, sm: 6 }}>
                                 <Autocomplete
-                                    options={stores}
+                                    options={rankedStores.options}
+                                    groupBy={(store) =>
+                                        rankedStores.isRecent(store) ? "Recent" : "All stores"
+                                    }
                                     value={selectedStore}
                                     onChange={(_e, store) => set("storeId", store?.id ?? null)}
                                     getOptionLabel={(store) => store.name}

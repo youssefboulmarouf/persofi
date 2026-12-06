@@ -384,12 +384,22 @@ Acceptance (code in `client/src/components/transaction/workspace/`; tests in `qu
 
 Verification (2026-12-05): 60 client tests pass. Lint (0 errors; the 70 warnings were all there before), typecheck, format and build pass in `client/`. Checked in headless Chrome at 1440 px and 390 px. Eight rules were broken on purpose and the tests caught each one: the subtotal ignoring tax; the tax-below-total rule removed; the in-flight guard removed; the guard relying on React's saving state instead of the ref; the guard not reset after a failed save; a failed save swallowed; the list-failure alert never shown; focus on open removed. The first run of the in-flight check passed while broken, because the test counted requests before a duplicate could start. The test now waits before counting.
 
-### [ ] R1-14 — Remembered Defaults and Recent Ranking (S)
+### [x] R1-14 — Remembered Defaults and Recent Ranking (S)
 
 Plan: Step 6. Depends on: R1-13.
 
-- Remember the last used pay account and person in `localStorage`, wrapped in try/catch and falling back silently.
-- In the account and store pickers, show recently used entries (from recent transactions) above the full alphabetical list.
+- [x] Remember the last used pay account and person in `localStorage`, wrapped in try/catch and falling back silently.
+  - `workspace/entryDefaults.ts` keeps them under `persofi.quickExpense.lastUsed`, written only after a successful save. Reading ignores missing, corrupt or ill-typed values (ids must be positive safe integers), and every storage access sits in try/catch.
+  - The quick expense form starts with them, so focus lands on Total. A remembered id counts only once its list has loaded and confirmed it as active. Validation, the request and what gets remembered all use the ids the pickers show. So a remembered account or person is never sent while its list is still loading, after the list failed, or after it was deactivated or deleted (review fix).
+  - Tests:
+    - `entryDefaults.test.ts`: round trip, empty, four bad stored values, and storage that throws.
+    - `QuickExpenseForm.test.tsx` "remembered defaults (R1-14)": prefill with focus on Total; stale ids dropped; nothing sent before the lists confirm the ids, or after a list failed (account blocked, person left out); remembered on success only, not on a failed save; the form still works with storage blocked.
+- [x] In the account and store pickers, show recently used entries (from recent transactions) above the full alphabetical list.
+  - Up to 5 ids come from the loaded transaction list: newest date first, the later id winning a same-day tie, drafts included.
+  - A **Recent** group (in recency order) comes first, then **All accounts** / **All stores** with the rest, alphabetical. A recent entry isn't repeated in the second group. If transactions can't load, the pickers just stay alphabetical.
+  - Tests: `recentIds` and `rankByRecent` in `entryDefaults.test.ts`; "recent ranking (R1-14)" in `QuickExpenseForm.test.tsx` (accounts, stores, and the fallback when nothing is recent).
+
+Verification (2026-12-05): 82 client tests pass. Lint (0 errors; the 70 warnings were all there before), typecheck, format and build pass in `client/`. Seven rules were broken on purpose and the tests caught each one: remembered values not read; a stale remembered account kept; remembering before the save succeeds; account ranking not applied; store ranking not applied; storage read errors not caught; recency sorted oldest first. After the review fix, three more: the raw remembered ids validated and sent (the reported bug); the person not checked against its list; the unchecked person remembered.
 
 ### [ ] R1-15 — Inline Optional Itemization (L)
 

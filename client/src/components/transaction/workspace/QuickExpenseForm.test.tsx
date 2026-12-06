@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -29,7 +29,14 @@ const accounts = [
         active: false,
     },
 ];
-const stores = [{ id: 7, name: "Corner Market", url: "", active: true }];
+const stores = [
+    { id: 7, name: "Corner Market", url: "", active: true },
+    { id: 8, name: "Bakery", url: "", active: true },
+];
+const persons = [{ id: 4, name: "Nour", active: true }];
+const REMEMBERED_KEY = "persofi.quickExpense.lastUsed";
+/** What GET /api/transactions returns; recent accounts and stores are ranked from it. */
+let transactionsList: unknown[];
 
 interface Sent {
     method: string;
@@ -40,6 +47,8 @@ let sent: Sent[];
 let createReply: () => Promise<Response>;
 /** Status for each list the form loads; anything but 200 makes that load fail. */
 let listStatus: Record<string, number>;
+/** A list whose load is held here waits until the test resolves the promise. */
+let heldLists: Partial<Record<string, Promise<void>>>;
 
 const json = (status: number, body: unknown) =>
     new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -47,16 +56,22 @@ const json = (status: number, body: unknown) =>
 beforeEach(() => {
     sent = [];
     listStatus = {};
+    heldLists = {};
+    transactionsList = [];
+    window.localStorage.clear();
     createReply = async () => json(201, { id: 77 });
     jest.spyOn(global, "fetch").mockImplementation(async (input, init) => {
         const path = String(input).replace(/^.*?\/api\//, "/api/");
         const method = init?.method ?? "GET";
         sent.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
         if (method === "POST" && path === "/api/transactions") return createReply();
+        if (heldLists[path]) await heldLists[path];
         const failed = listStatus[path] && listStatus[path] !== 200;
         if (failed) return json(listStatus[path], { message: "Database unavailable" });
         if (path === "/api/accounts") return json(200, accounts);
         if (path === "/api/stores") return json(200, stores);
+        if (path === "/api/persons") return json(200, persons);
+        if (path === "/api/transactions") return json(200, transactionsList);
         return json(200, []);
     });
 });
@@ -298,4 +313,187 @@ it("warns when optional lists can't be loaded, while the expense can still be sa
     await chooseAccount("Visa");
     userEvent.type(total(), "4.25{enter}");
     await waitFor(() => expect(posts()).toHaveLength(1));
+});
+
+describe("remembered defaults (R1-14)", () => {
+    it("starts with the last saved pay account and person, and the cursor in Total", async () => {
+        window.localStorage.setItem(
+            REMEMBERED_KEY,
+            JSON.stringify({ payAccountId: 2, personId: 4 }),
+        );
+        renderForm();
+        await waitFor(() => expect(payAccount()).toHaveValue("Visa"));
+        expect(total()).toHaveFocus();
+        expect(
+            screen.getByRole("button", { name: /More details \(filled in\)/ }),
+        ).toBeInTheDocument();
+
+        userEvent.type(total(), "3.10{enter}");
+        await waitFor(() => expect(posts()).toHaveLength(1));
+        expect(posts()[0].body).toMatchObject({ payAccountId: 2, personId: 4 });
+    });
+
+    it("drops a remembered account or person that is no longer active or no longer exists", async () => {
+        window.localStorage.setItem(
+            REMEMBERED_KEY,
+            JSON.stringify({ payAccountId: 9, personId: 404 }),
+        );
+        renderForm();
+        await screen.findByText("Save Draft");
+        await waitFor(() => expect(sent.some((r) => r.path === "/api/accounts")).toBe(true));
+        await waitFor(() => expect(sent.some((r) => r.path === "/api/persons")).toBe(true));
+        expect(payAccount()).toHaveValue("");
+        // The person is dropped too, so the details no longer count as filled in.
+        expect(await screen.findByRole("button", { name: "More details" })).toBeInTheDocument();
+
+        userEvent.type(total(), "3.10");
+        fireEvent.click(screen.getByRole("button", { name: "Save Draft" }));
+        expect(await screen.findByText("Choose the account you paid with")).toBeInTheDocument();
+        expect(posts()).toEqual([]);
+    });
+
+    it("doesn't send a remembered account or person before their lists confirm them", async () => {
+        window.localStorage.setItem(
+            REMEMBERED_KEY,
+            JSON.stringify({ payAccountId: 2, personId: 4 }),
+        );
+        let release = () => {};
+        const held = new Promise<void>((resolve) => (release = resolve));
+        heldLists["/api/accounts"] = held;
+        heldLists["/api/persons"] = held;
+        renderForm();
+        await screen.findByText("Save Draft");
+        expect(payAccount()).toHaveValue("");
+
+        userEvent.type(total(), "3.10");
+        fireEvent.click(screen.getByRole("button", { name: "Save Draft" }));
+        expect(await screen.findByText("Choose the account you paid with")).toBeInTheDocument();
+        expect(posts()).toEqual([]);
+
+        // Once the lists load and confirm both, the same entry saves with them.
+        release();
+        await waitFor(() => expect(payAccount()).toHaveValue("Visa"));
+        expect(
+            await screen.findByRole("button", { name: /More details \(filled in\)/ }),
+        ).toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: "Save Draft" }));
+        await waitFor(() => expect(posts()).toHaveLength(1));
+        expect(posts()[0].body).toMatchObject({ payAccountId: 2, personId: 4 });
+    });
+
+    it("doesn't send a remembered account or person whose list failed to load", async () => {
+        window.localStorage.setItem(
+            REMEMBERED_KEY,
+            JSON.stringify({ payAccountId: 2, personId: 4 }),
+        );
+        listStatus["/api/accounts"] = 500;
+        listStatus["/api/persons"] = 500;
+        renderForm();
+        expect(await screen.findByText(/Couldn't load accounts and people/)).toBeInTheDocument();
+        expect(payAccount()).toHaveValue("");
+
+        userEvent.type(total(), "3.10");
+        fireEvent.click(screen.getByRole("button", { name: "Save Draft" }));
+        expect(await screen.findByText("Choose the account you paid with")).toBeInTheDocument();
+        expect(posts()).toEqual([]);
+
+        // Accounts come back but people still fail: the account is sent, the person isn't.
+        listStatus["/api/accounts"] = 200;
+        fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+        await waitFor(() => expect(payAccount()).toHaveValue("Visa"));
+        fireEvent.click(screen.getByRole("button", { name: "Save Draft" }));
+        await waitFor(() => expect(posts()).toHaveLength(1));
+        expect(posts()[0].body).toMatchObject({ payAccountId: 2, personId: null });
+        await waitFor(() =>
+            expect(screen.getByTestId("location")).toHaveTextContent("/transactions/77"),
+        );
+        expect(JSON.parse(window.localStorage.getItem(REMEMBERED_KEY)!)).toEqual({
+            payAccountId: 2,
+            personId: null,
+        });
+    });
+
+    it("remembers the account and person of a successful save, and nothing from a failed one", async () => {
+        createReply = async () => json(500, { message: "Database unavailable" });
+        renderForm();
+        await chooseAccount("Chequing");
+        userEvent.type(total(), "8{enter}");
+        expect(await screen.findByText("Database unavailable")).toBeInTheDocument();
+        expect(window.localStorage.getItem(REMEMBERED_KEY)).toBeNull();
+
+        createReply = async () => json(201, { id: 80 });
+        fireEvent.click(screen.getByRole("button", { name: /More details/ }));
+        const person = screen.getByRole("combobox", { name: "Person" });
+        userEvent.type(person, "Nou");
+        await screen.findByRole("option", { name: "Nour" });
+        userEvent.type(person, "{enter}");
+        fireEvent.click(screen.getByRole("button", { name: "Save Draft" }));
+
+        await waitFor(() =>
+            expect(screen.getByTestId("location")).toHaveTextContent("/transactions/80"),
+        );
+        expect(JSON.parse(window.localStorage.getItem(REMEMBERED_KEY)!)).toEqual({
+            payAccountId: 1,
+            personId: 4,
+        });
+    });
+
+    it("still works when storage is blocked", async () => {
+        jest.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+            throw new Error("SecurityError");
+        });
+        jest.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+            throw new Error("SecurityError");
+        });
+        renderForm();
+        await chooseAccount("Visa");
+        userEvent.type(total(), "2{enter}");
+        await waitFor(() =>
+            expect(screen.getByTestId("location")).toHaveTextContent("/transactions/77"),
+        );
+    });
+});
+
+describe("recent ranking (R1-14)", () => {
+    const recent = (id: number, date: string, payAccountId: number, storeId: number | null) => ({
+        id,
+        date: `${date}T00:00:00.000Z`,
+        type: "Expense",
+        payAccountId,
+        storeId,
+    });
+
+    /** Option and group-header texts of the open listbox, top to bottom. */
+    const listboxEntries = () =>
+        within(screen.getByRole("listbox"))
+            .getAllByText(/\S/)
+            .map((el) =>
+                el.getAttribute("role") === "option" ? el.textContent : `# ${el.textContent}`,
+            );
+
+    it("lists recently used accounts above the rest, which stay alphabetical", async () => {
+        transactionsList = [recent(1, "2026-11-01", 1, null), recent(2, "2026-12-01", 2, null)];
+        renderForm();
+        await waitFor(() => expect(sent.some((r) => r.path === "/api/transactions")).toBe(true));
+        fireEvent.mouseDown(payAccount());
+        await screen.findByRole("option", { name: "Visa" });
+        expect(listboxEntries()).toEqual(["# Recent", "Visa", "Chequing"]);
+    });
+
+    it("lists recently used stores above the rest", async () => {
+        transactionsList = [recent(1, "2026-12-01", 2, 7)];
+        renderForm();
+        fireEvent.click(screen.getByRole("button", { name: /More details/ }));
+        await waitFor(() => expect(sent.some((r) => r.path === "/api/transactions")).toBe(true));
+        fireEvent.mouseDown(screen.getByRole("combobox", { name: "Store" }));
+        await screen.findByRole("option", { name: "Corner Market" });
+        expect(listboxEntries()).toEqual(["# Recent", "Corner Market", "# All stores", "Bakery"]);
+    });
+
+    it("stays alphabetical when nothing is recent", async () => {
+        renderForm();
+        fireEvent.mouseDown(payAccount());
+        await screen.findByRole("option", { name: "Visa" });
+        expect(listboxEntries()).toEqual(["# All accounts", "Chequing", "Visa"]);
+    });
 });
