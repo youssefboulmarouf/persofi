@@ -1,5 +1,5 @@
 import { FC, useState } from "react";
-import { Link as RouterLink, useParams, useSearchParams } from "react-router-dom";
+import { Link as RouterLink, useLocation, useParams, useSearchParams } from "react-router-dom";
 import {
     Alert,
     Box,
@@ -14,14 +14,15 @@ import {
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import Breadcrumb from "../../common/Breadcrumb";
 import LoadingComponent from "../../common/LoadingComponent";
-import { ModalTypeEnum, TransactionTypeEnum } from "../../../model/PersofiModels";
+import { ModalTypeEnum, TransactionJson, TransactionTypeEnum } from "../../../model/PersofiModels";
+import { SaveMode } from "../../../api/TransactionsApi";
+import { SavedState } from "./workspaceSave";
 import { useTransaction } from "../../../hooks/useTransactions";
 import { useAccounts } from "../../../hooks/useAccounts";
 import { useStores } from "../../../hooks/useStores";
 import { usePersons } from "../../../hooks/usePersons";
 import { useProducts } from "../../../hooks/useProducts";
 import { TransactionDialog } from "../TransactionDialog";
-import { TransactionRefundDialog } from "../TransactionRefundDialog";
 import { EntryModeSelector } from "./EntryModeSelector";
 import { TransactionTypeSelector } from "./TransactionTypeSelector";
 import { TransactionSummary } from "./TransactionSummary";
@@ -47,8 +48,8 @@ const BackLink: FC = () => (
 /**
  * Full-page transaction workspace: /transactions/new starts a transaction (Expense by default,
  * or ?type=...; a refund is ?type=Refund&refundOf=<expense id>), and /transactions/:id opens a
- * draft or a processed (read-only) one. Until R1-20 the classic dialogs stay reachable for
- * editing drafts, the one-click refund and from the list.
+ * draft (in its workspace form, editable) or a processed (read-only) one. Until R1-20 the
+ * classic dialogs stay reachable for editing drafts and from the list.
  */
 export const TransactionWorkspace: FC = () => {
     const { id: rawId } = useParams();
@@ -139,6 +140,29 @@ const NotFound: FC<{ rawId: string | undefined }> = ({ rawId }) => (
     </Stack>
 );
 
+/** The workspace form that edits a draft of this type, or null if it has none (starting balance). */
+function draftForm(draft: TransactionJson) {
+    switch (draft.type) {
+        case TransactionTypeEnum.EXPENSE:
+            return <QuickExpenseForm draft={draft} />;
+        case TransactionTypeEnum.INCOME:
+        case TransactionTypeEnum.TRANSFER:
+        case TransactionTypeEnum.CREDIT_PAYMENT:
+            return <AmountEntryForm type={draft.type} draft={draft} />;
+        case TransactionTypeEnum.REFUND:
+            return draft.refundOfId !== null ? (
+                <RefundForm refundOfId={draft.refundOfId} draft={draft} />
+            ) : null;
+        default:
+            return null;
+    }
+}
+
+const SAVED_MESSAGES: Record<SaveMode, string> = {
+    draft: "Draft saved. It changes no balance until it is processed.",
+    process: "Processed: the balances are updated and the transaction is now read-only.",
+};
+
 const ExistingTransaction: FC<{ id: number }> = ({ id }) => {
     const { data: transaction, isLoading, error, refetch } = useTransaction(id);
     const { data: accounts = [] } = useAccounts();
@@ -146,7 +170,7 @@ const ExistingTransaction: FC<{ id: number }> = ({ id }) => {
     const { data: persons = [] } = usePersons();
     const { data: products = [] } = useProducts();
     const [classicOpen, setClassicOpen] = useState(false);
-    const [refundOpen, setRefundOpen] = useState(false);
+    const saved = (useLocation().state as SavedState | null)?.saved;
 
     if (isLoading) return <LoadingComponent message="Loading the transaction" />;
     if (error) {
@@ -170,9 +194,18 @@ const ExistingTransaction: FC<{ id: number }> = ({ id }) => {
 
     const processed = transaction.processed;
     const canRefund = processed && transaction.type === TransactionTypeEnum.EXPENSE;
+    // A draft opens in its workspace form; processed transactions are read-only.
+    const form = processed ? null : draftForm(transaction);
 
     return (
         <Grid container spacing={3}>
+            {saved && (
+                <Grid size={12}>
+                    <Alert severity="success" aria-label="Saved">
+                        {SAVED_MESSAGES[saved]}
+                    </Alert>
+                </Grid>
+            )}
             <Grid size={12}>
                 <Card variant="outlined">
                     <CardContent>
@@ -195,37 +228,38 @@ const ExistingTransaction: FC<{ id: number }> = ({ id }) => {
                             </Stack>
                             <Stack direction="row" spacing={1}>
                                 {canRefund && (
-                                    <>
-                                        <Button
-                                            variant="contained"
-                                            component={RouterLink}
-                                            to={`/transactions/new?type=${TransactionTypeEnum.REFUND}&refundOf=${transaction.id}`}
-                                        >
-                                            Refund
-                                        </Button>
-                                        {/* Saves and processes at once; R1-17 brings that to the workspace. */}
-                                        <Button
-                                            variant="outlined"
-                                            onClick={() => setRefundOpen(true)}
-                                        >
-                                            Refund now (classic)
-                                        </Button>
-                                    </>
+                                    <Button
+                                        variant="contained"
+                                        component={RouterLink}
+                                        to={`/transactions/new?type=${TransactionTypeEnum.REFUND}&refundOf=${transaction.id}`}
+                                    >
+                                        Refund
+                                    </Button>
                                 )}
                                 {!processed && (
-                                    <Button variant="outlined" onClick={() => setClassicOpen(true)}>
+                                    // Kept until R1-20 verifies the workspace covers everything.
+                                    <Button onClick={() => setClassicOpen(true)}>
                                         Edit in classic form
                                     </Button>
                                 )}
                             </Stack>
                         </Stack>
-                        <TransactionSummary
-                            transaction={transaction}
-                            accounts={accounts}
-                            stores={stores}
-                            persons={persons}
-                            products={products}
-                        />
+                        {form ? (
+                            // Forms read the stored draft once, when they mount. Keyed by its
+                            // stored content, the form starts over whenever the draft changes
+                            // underneath it (e.g. saved from the classic editor), so it never
+                            // shows, or saves back, stale values. A refetch of the same data
+                            // keeps the key, and with it anything typed.
+                            <Box key={JSON.stringify(transaction)}>{form}</Box>
+                        ) : (
+                            <TransactionSummary
+                                transaction={transaction}
+                                accounts={accounts}
+                                stores={stores}
+                                persons={persons}
+                                products={products}
+                            />
+                        )}
                     </CardContent>
                 </Card>
             </Grid>
@@ -238,15 +272,6 @@ const ExistingTransaction: FC<{ id: number }> = ({ id }) => {
                     dialogType={ModalTypeEnum.UPDATE}
                     openDialog={classicOpen}
                     closeDialog={() => setClassicOpen(false)}
-                />
-            )}
-            {canRefund && (
-                <TransactionRefundDialog
-                    transactionToRefund={transaction}
-                    openDialog={refundOpen}
-                    closeDialog={() => setRefundOpen(false)}
-                    accounts={accounts}
-                    products={products}
                 />
             )}
         </Grid>

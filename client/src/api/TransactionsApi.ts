@@ -102,3 +102,75 @@ export const fetchRefundableAmount = async (
     }
     return res.json();
 };
+
+/** A failed workspace save: the server's error contract (R1-09), or a network failure. */
+export class ApiError extends Error {
+    constructor(
+        message: string,
+        /** HTTP status; 0 when the server couldn't be reached. */
+        readonly status: number,
+        /** Stable machine-readable reason, e.g. REFUND_EXCEEDS_REMAINING or NETWORK. */
+        readonly code: string,
+        /** The request field the error is about, when the server names one. */
+        readonly field: string | null,
+    ) {
+        super(message);
+        this.name = "ApiError";
+    }
+}
+
+export type SaveMode = "draft" | "process";
+
+/**
+ * Workspace save (R1-17), always one request carrying an Idempotency-Key:
+ * - Save Draft: POST /api/transactions (new) or PUT /api/transactions/:id (existing draft).
+ * - Save & Process: POST /api/transactions/process (new) or PUT /api/transactions/:id/process.
+ * A replay of an earlier success answers 200 with the stored transaction, which counts as success.
+ */
+export const saveTransaction = async ({
+    transaction,
+    mode,
+    key,
+}: {
+    transaction: TransactionJson;
+    mode: SaveMode;
+    key: string;
+}): Promise<TransactionJson> => {
+    const base = `${process.env.REACT_APP_API_BASE_URL}/api/transactions`;
+    const existing = transaction.id > 0;
+    const url =
+        (existing ? `${base}/${transaction.id}` : base) + (mode === "process" ? "/process" : "");
+    let res: Response;
+    try {
+        res = await fetch(url, {
+            method: existing ? "PUT" : "POST",
+            headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+            body: JSON.stringify(transaction),
+        });
+    } catch {
+        throw new ApiError(
+            "Couldn't reach the server. Nothing was lost: check the connection and save again.",
+            0,
+            "NETWORK",
+            null,
+        );
+    }
+    if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        throw new ApiError(
+            body?.message ?? `The server answered ${res.status}.`,
+            res.status,
+            body?.code ?? "UNKNOWN",
+            body?.field ?? null,
+        );
+    }
+    return res.json();
+};
+
+/** A new Idempotency-Key: 1-64 characters of letters, digits, '.', '_', ':' or '-'. */
+export function newIdempotencyKey(): string {
+    const random = globalThis.crypto?.randomUUID?.();
+    if (random) return random;
+    // Older or test environments: time plus randomness is unique enough for one user.
+    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+}

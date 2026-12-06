@@ -191,7 +191,7 @@ describe("/transactions/new", () => {
 });
 
 describe("/transactions/:id", () => {
-    it("shows a draft with its fields and items, and an edit action but no refund", async () => {
+    it("opens a draft in its workspace form, filled in as saved, with no refund", async () => {
         mockApi({
             "/api/transactions/5": {
                 status: 200,
@@ -216,13 +216,25 @@ describe("/transactions/:id", () => {
 
         expect(await screen.findByText("Draft")).toBeInTheDocument();
         expect(screen.getByRole("heading", { name: "Transaction #5" })).toBeInTheDocument();
-        expect(await screen.findByText("Visa")).toBeInTheDocument();
-        expect(await screen.findByText("Corner Market")).toBeInTheDocument();
-        expect(screen.getByText("21.50")).toBeInTheDocument();
-        expect(screen.getByText("weekly groceries")).toBeInTheDocument();
-        const items = screen.getByRole("table", { name: "Items" });
-        expect(within(items).getByText("Milk")).toBeInTheDocument();
-        expect(within(items).getByText("9.00")).toBeInTheDocument();
+        const form = screen.getByRole("form", { name: "Quick expense" });
+        const box = (name: RegExp) => within(form).getByRole("textbox", { name });
+        await waitFor(() =>
+            expect(within(form).getByRole("combobox", { name: /Pay account/ })).toHaveValue("Visa"),
+        );
+        expect(screen.getByLabelText(/^Date/)).toHaveValue("2026-12-01");
+        expect(box(/^Total/)).toHaveValue("21.50");
+        expect(box(/^Tax/)).toHaveValue("1.50");
+        expect(box(/^Notes/)).toHaveValue("weekly groceries");
+        await waitFor(() =>
+            expect(within(form).getByRole("combobox", { name: "Store" })).toHaveValue(
+                "Corner Market",
+            ),
+        );
+        const item = within(screen.getByRole("group", { name: "Item 1" }));
+        expect(item.getByRole("textbox", { name: "Description" })).toHaveValue("Milk");
+        expect(item.getByRole("textbox", { name: "Qty" })).toHaveValue("2");
+        expect(item.getByRole("textbox", { name: "Unit price" })).toHaveValue("4.50");
+        expect(item.getByRole("textbox", { name: "Line total" })).toHaveValue("9.00");
 
         expect(screen.getByRole("button", { name: "Edit in classic form" })).toBeInTheDocument();
         // Neither the workspace refund (a link) nor the classic one (a button).
@@ -246,9 +258,12 @@ describe("/transactions/:id", () => {
         expect(
             screen.queryByRole("button", { name: "Edit in classic form" }),
         ).not.toBeInTheDocument();
-        // The classic one-click refund stays until R1-17.
-        fireEvent.click(screen.getByRole("button", { name: "Refund now (classic)" }));
-        expect(await screen.findByRole("dialog")).toBeInTheDocument();
+        // Save & Process replaced the classic one-click refund (R1-17).
+        expect(screen.getByRole("link", { name: "Refund" })).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: /Refund now/ })).not.toBeInTheDocument();
+        // Read-only: the summary, not a form.
+        expect(screen.queryByRole("form")).not.toBeInTheDocument();
+        expect(screen.getByText("21.50")).toBeInTheDocument();
     });
 
     it("opens the workspace refund form from a processed expense's Refund", async () => {

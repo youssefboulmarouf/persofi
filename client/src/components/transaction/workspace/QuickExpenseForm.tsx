@@ -1,5 +1,4 @@
 import { FC, FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import {
     Alert,
     Autocomplete,
@@ -8,7 +7,6 @@ import {
     Collapse,
     Grid,
     InputAdornment,
-    Stack,
     TextField,
     Typography,
 } from "@mui/material";
@@ -20,6 +18,7 @@ import {
     CategoryJson,
     PersonJson,
     StoreJson,
+    TransactionJson,
 } from "../../../model/PersofiModels";
 import { useAccounts } from "../../../hooks/useAccounts";
 import { useStores } from "../../../hooks/useStores";
@@ -29,7 +28,7 @@ import { useProducts } from "../../../hooks/useProducts";
 import { useBrands } from "../../../hooks/useBrands";
 import { ItemInputs, ItemRows, VariantOption, inputId } from "./ItemRows";
 import { ItemErrors, ItemRow, allocationOf, buildItems, rowErrors } from "./itemRows";
-import { useAddTransaction, useTransactions } from "../../../hooks/useTransactions";
+import { useTransactions } from "../../../hooks/useTransactions";
 import { rankByRecent, readRemembered, recentIds, remember } from "./entryDefaults";
 import {
     QuickExpenseErrors,
@@ -42,16 +41,19 @@ import {
     validateQuickExpense,
 } from "./quickExpense";
 import { byName, joinNames } from "./lists";
+import { SaveActions, SaveFailureAlert, useWorkspaceSave } from "./workspaceSave";
+import { dateOnly, itemFieldOf, moneyText, rowsFromItems } from "./drafts";
+import { isBlank } from "./itemRows";
+import { SaveMode } from "../../../api/TransactionsApi";
 
 /**
  * Quick expense entry (R1-13): date, pay account and total are all it needs. Store, person,
  * tax and notes sit under "More details". The last pay account and person are remembered,
  * and recently used accounts and stores are listed first (R1-14). Optional item rows split the
- * subtotal inline (R1-15). Save Draft is the basic save; R1-17 adds Save & Process,
- * idempotency keys and per-field server errors.
+ * subtotal inline (R1-15). It also opens a stored draft for editing, and saves with Save Draft
+ * or Save & Process, showing a server error next to the field it names (R1-17).
  */
-export const QuickExpenseForm: FC = () => {
-    const navigate = useNavigate();
+export const QuickExpenseForm: FC<{ draft?: TransactionJson }> = ({ draft }) => {
     const accountsQuery = useAccounts();
     const storesQuery = useStores();
     const personsQuery = usePersons();
@@ -116,13 +118,22 @@ export const QuickExpenseForm: FC = () => {
             ),
         [stores, transactions],
     );
-    const { mutateAsync: addTransaction, isPending: saving } = useAddTransaction();
-    // Set synchronously on submit: `saving` only updates on the next render, so two quick
-    // submits could otherwise both start a request.
-    const submitting = useRef(false);
+    const { save, savingMode, failure, edited } = useWorkspaceSave(draft?.id ?? null);
 
-    // Start from the pay account and person of the last saved expense (R1-14).
+    // A stored draft opens as it was saved. A new expense starts from the pay account and
+    // person of the last saved one (R1-14).
     const [input, setInput] = useState<QuickExpenseInput>(() => {
+        if (draft) {
+            return {
+                date: dateOnly(draft.date),
+                payAccountId: draft.payAccountId,
+                total: moneyText(draft.grandTotal),
+                tax: moneyText(draft.taxTotal, true),
+                storeId: draft.storeId,
+                personId: draft.personId,
+                notes: draft.notes ?? "",
+            };
+        }
         const last = readRemembered();
         return {
             date: todayLocal(),
@@ -135,15 +146,19 @@ export const QuickExpenseForm: FC = () => {
         };
     });
     const [showErrors, setShowErrors] = useState(false);
-    const [detailsOpen, setDetailsOpen] = useState(false);
-    const [saveError, setSaveError] = useState<string | null>(null);
-    const [rows, setRowsState] = useState<ItemRow[]>([]);
-    const setRows: typeof setRowsState = (update) => {
-        setRowsState(update);
-        setSaveError(null);
-    };
+    // A draft with details shows them, so what was saved is in view.
+    const [detailsOpen, setDetailsOpen] = useState(() =>
+        Boolean(draft && (draft.storeId || draft.personId || draft.taxTotal || draft.notes)),
+    );
     const nextRowKey = useRef(0);
     const newRowKey = () => `row-${++nextRowKey.current}`;
+    const [rows, setRowsState] = useState<ItemRow[]>(() =>
+        draft ? rowsFromItems(draft, newRowKey) : [],
+    );
+    const setRows: typeof setRowsState = (update) => {
+        setRowsState(update);
+        edited();
+    };
     const itemInputs: ItemInputs = useRef(new Map<string, HTMLInputElement>());
 
     const refs = {
@@ -152,6 +167,9 @@ export const QuickExpenseForm: FC = () => {
         total: useRef<HTMLInputElement>(null),
         tax: useRef<HTMLInputElement>(null),
     };
+    // Not validated here, but the server can name them (R1-17), and then they get focus.
+    const storeRef = useRef<HTMLInputElement>(null);
+    const personRef = useRef<HTMLInputElement>(null);
     const fieldOrder: QuickExpenseField[] = ["date", "payAccountId", "total", "tax"];
 
     // The pickers only show an id that matches a loaded, active entry. A remembered id
@@ -169,7 +187,20 @@ export const QuickExpenseForm: FC = () => {
     };
 
     const errors: QuickExpenseErrors = validateQuickExpense(shownInput);
-    const shown = (field: QuickExpenseField) => (showErrors ? errors[field] : undefined);
+    // A failed save's field (R1-09), as this form names it. Cleared by the next edit.
+    const SERVER_FIELDS: Record<string, string> = {
+        date: "date",
+        payAccountId: "payAccountId",
+        grandTotal: "total",
+        subtotal: "total",
+        taxTotal: "tax",
+        storeId: "storeId",
+        personId: "personId",
+    };
+    const serverField = failure?.field ? SERVER_FIELDS[failure.field] : undefined;
+    const serverError = (field: string) => (serverField === field ? failure?.message : undefined);
+    const shown = (field: QuickExpenseField) =>
+        (showErrors ? errors[field] : undefined) ?? serverError(field);
     const { subtotalCents } = amountsOf(shownInput);
 
     // Item rows by the same rule: a picked id counts only while its list still offers it.
@@ -193,6 +224,19 @@ export const QuickExpenseForm: FC = () => {
     const itemErrors = new Map<string, ItemErrors>(
         shownRows.map((row) => [row.key, rowErrors(row)]),
     );
+    // A server error about items[i] belongs to the i-th row that was sent (blank rows aren't).
+    const serverItem = itemFieldOf(failure?.field ?? null);
+    const serverRow = serverItem && shownRows.filter((row) => !isBlank(row))[serverItem.index];
+    if (
+        serverRow &&
+        failure &&
+        ["description", "quantity", "unitPrice", "lineTotal"].includes(serverItem.field)
+    ) {
+        itemErrors.set(serverRow.key, {
+            ...itemErrors.get(serverRow.key),
+            [serverItem.field]: failure.message,
+        });
+    }
     const allocation = allocationOf(subtotalCents, shownRows);
 
     // On open, focus the first required field that still needs a value. A remembered account
@@ -208,12 +252,16 @@ export const QuickExpenseForm: FC = () => {
 
     const set = <K extends keyof QuickExpenseInput>(key: K, value: QuickExpenseInput[K]) => {
         setInput((previous) => ({ ...previous, [key]: value }));
-        setSaveError(null);
+        edited();
     };
 
-    const onSubmit = async (event: FormEvent) => {
+    const onSubmit = (event: FormEvent) => {
         event.preventDefault();
-        if (submitting.current) return; // The button says "Saving…" while a save is in flight.
+        submit("draft");
+    };
+
+    const submit = async (mode: SaveMode) => {
+        if (savingMode) return; // The button says "Saving…" while a save is in flight.
         const firstInvalid = fieldOrder.find((field) => errors[field]);
         if (firstInvalid) {
             // Show every field error and take the user to the first one.
@@ -234,22 +282,37 @@ export const QuickExpenseForm: FC = () => {
             );
             return;
         }
-        submitting.current = true;
-        try {
-            const saved = await addTransaction({
-                ...buildQuickExpense(shownInput),
-                items: buildItems(shownRows, itemRefs),
-            });
+        const saved = await save(mode, {
+            ...buildQuickExpense(shownInput),
+            items: buildItems(shownRows, itemRefs),
+        });
+        if (saved) {
             remember({ payAccountId: shownInput.payAccountId, personId: shownInput.personId });
-            navigate(`/transactions/${saved.id}`);
-        } catch (error) {
-            submitting.current = false;
-            // Keep everything the user typed; say what went wrong.
-            setSaveError(
-                error instanceof Error ? error.message : "The expense could not be saved.",
-            );
         }
     };
+
+    // After a failed save, go to the field the server named: a main field (opening the details
+    // if it's in there), or the named input of the item row that was sent at that position.
+    useEffect(() => {
+        if (serverRow && serverItem) {
+            const input = itemInputs.current.get(inputId(serverRow.key, serverItem.field as never));
+            setTimeout(() => input?.focus());
+            return;
+        }
+        if (!serverField) return;
+        if (serverField === "tax" || serverField === "storeId" || serverField === "personId") {
+            setDetailsOpen(true);
+        }
+        const ref =
+            serverField === "storeId"
+                ? storeRef
+                : serverField === "personId"
+                  ? personRef
+                  : refs[serverField as QuickExpenseField];
+        setTimeout(() => ref.current?.focus());
+        // Only when a new failure arrives.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [failure]);
 
     const hasDetails = Boolean(
         shownInput.storeId || shownInput.personId || input.tax || input.notes,
@@ -359,7 +422,13 @@ export const QuickExpenseForm: FC = () => {
                                     isOptionEqualToValue={(a, b) => a.id === b.id}
                                     autoHighlight
                                     renderInput={(params) => (
-                                        <TextField {...params} label="Store" />
+                                        <TextField
+                                            {...params}
+                                            label="Store"
+                                            inputRef={storeRef}
+                                            error={Boolean(serverError("storeId"))}
+                                            helperText={serverError("storeId")}
+                                        />
                                     )}
                                 />
                             </Grid>
@@ -372,7 +441,13 @@ export const QuickExpenseForm: FC = () => {
                                     isOptionEqualToValue={(a, b) => a.id === b.id}
                                     autoHighlight
                                     renderInput={(params) => (
-                                        <TextField {...params} label="Person" />
+                                        <TextField
+                                            {...params}
+                                            label="Person"
+                                            inputRef={personRef}
+                                            error={Boolean(serverError("personId"))}
+                                            helperText={serverError("personId")}
+                                        />
                                     )}
                                 />
                             </Grid>
@@ -423,7 +498,7 @@ export const QuickExpenseForm: FC = () => {
                         setRows={setRows}
                         newKey={newRowKey}
                         errors={itemErrors}
-                        showErrors={showErrors}
+                        showErrors={showErrors || Boolean(serverRow)}
                         allocation={allocation}
                         categories={categories}
                         variants={variants}
@@ -432,26 +507,20 @@ export const QuickExpenseForm: FC = () => {
                     />
                 </Grid>
 
-                {saveError && (
-                    <Grid size={12}>
-                        <Alert severity="error">{saveError}</Alert>
-                    </Grid>
-                )}
+                <Grid size={12}>
+                    <SaveFailureAlert failure={failure} />
+                </Grid>
 
                 <Grid size={12}>
-                    <Stack direction="row" spacing={2} alignItems="center">
-                        <Button
-                            type="submit"
-                            variant="contained"
-                            disabled={saving}
-                            sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
-                        >
-                            {saving ? "Saving…" : "Save Draft"}
-                        </Button>
-                        <Typography variant="body2" color="text.secondary">
-                            Saved as a draft: it changes no balance until it is processed.
-                        </Typography>
-                    </Stack>
+                    <SaveActions
+                        savingMode={savingMode}
+                        disabledReason={
+                            accountsFailed
+                                ? "Accounts couldn't load, so it can't be saved yet. Retry above."
+                                : null
+                        }
+                        onProcess={() => submit("process")}
+                    />
                 </Grid>
             </Grid>
         </Box>

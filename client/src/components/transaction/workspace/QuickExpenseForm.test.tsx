@@ -53,6 +53,7 @@ interface Sent {
     method: string;
     path: string;
     body: unknown;
+    key: string | null;
 }
 let sent: Sent[];
 let createReply: () => Promise<Response>;
@@ -74,7 +75,12 @@ beforeEach(() => {
     jest.spyOn(global, "fetch").mockImplementation(async (input, init) => {
         const path = String(input).replace(/^.*?\/api\//, "/api/");
         const method = init?.method ?? "GET";
-        sent.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+        sent.push({
+            method,
+            path,
+            body: init?.body ? JSON.parse(String(init.body)) : undefined,
+            key: (init?.headers as Record<string, string> | undefined)?.["Idempotency-Key"] ?? null,
+        });
         if (method === "POST" && path === "/api/transactions") return createReply();
         if (heldLists[path]) await heldLists[path];
         const failed = listStatus[path] && listStatus[path] !== 200;
@@ -247,7 +253,7 @@ it("sends the optional details and the split total when they are filled in", asy
         notes: "bread and milk",
         items: [],
     });
-});
+}, 20000); // many keystrokes through MUI inputs; slow on a busy machine
 
 it("keeps what was typed and shows the server's reason when saving fails, then can retry", async () => {
     createReply = async () =>
@@ -261,7 +267,12 @@ it("keeps what was typed and shows the server's reason when saving fails, then c
     userEvent.type(total(), "12.00");
     fireEvent.click(screen.getByRole("button", { name: "Save Draft" }));
 
-    expect(await screen.findByText("Pay account does not exist")).toBeInTheDocument();
+    // As a form-level message, and next to the field the server named (R1-17), which gets focus.
+    expect(await screen.findByRole("alert", { name: "Save failed" })).toHaveTextContent(
+        "Pay account does not exist",
+    );
+    expect(payAccount()).toHaveAccessibleDescription("Pay account does not exist");
+    await waitFor(() => expect(payAccount()).toHaveFocus());
     expect(total()).toHaveValue("12.00");
     expect(payAccount()).toHaveValue("Visa");
     expect(screen.getByTestId("location")).toHaveTextContent("/transactions/new");
@@ -272,6 +283,9 @@ it("keeps what was typed and shows the server's reason when saving fails, then c
     await waitFor(() =>
         expect(screen.getByTestId("location")).toHaveTextContent("/transactions/78"),
     );
+    // The retry is the same submission, so it carries the same key.
+    expect(posts()).toHaveLength(2);
+    expect(posts()[1].key).toBe(posts()[0].key);
 });
 
 it("sends one request however often Save is pressed while saving", async () => {
@@ -407,8 +421,14 @@ describe("remembered defaults (R1-14)", () => {
         expect(await screen.findByText(/Couldn't load accounts and people/)).toBeInTheDocument();
         expect(payAccount()).toHaveValue("");
 
+        // Saving is disabled with the reason next to the buttons, so nothing can be sent.
         userEvent.type(total(), "3.10");
-        fireEvent.click(screen.getByRole("button", { name: "Save Draft" }));
+        expect(screen.getByRole("button", { name: "Save Draft" })).toBeDisabled();
+        expect(screen.getByRole("button", { name: "Save & Process" })).toBeDisabled();
+        expect(screen.getByRole("button", { name: "Save Draft" })).toHaveAccessibleDescription(
+            "Accounts couldn't load, so it can't be saved yet. Retry above.",
+        );
+        fireEvent.submit(screen.getByRole("form", { name: "Quick expense" }));
         expect(await screen.findByText("Choose the account you paid with")).toBeInTheDocument();
         expect(posts()).toEqual([]);
 

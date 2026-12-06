@@ -1,5 +1,5 @@
 import { FC, FormEvent, useEffect, useRef, useState } from "react";
-import { Link as RouterLink, useNavigate } from "react-router-dom";
+import { Link as RouterLink } from "react-router-dom";
 import {
     Alert,
     Box,
@@ -13,11 +13,10 @@ import {
 } from "@mui/material";
 import LoadingComponent from "../../common/LoadingComponent";
 import { TransactionJson, TransactionTypeEnum } from "../../../model/PersofiModels";
-import {
-    useAddTransaction,
-    useRefundableAmount,
-    useTransaction,
-} from "../../../hooks/useTransactions";
+import { useRefundableAmount, useTransaction } from "../../../hooks/useTransactions";
+import { SaveMode } from "../../../api/TransactionsApi";
+import { SaveActions, SaveFailureAlert, useWorkspaceSave } from "./workspaceSave";
+import { dateOnly, moneyText } from "./drafts";
 import { useAccounts } from "../../../hooks/useAccounts";
 import { useStores } from "../../../hooks/useStores";
 import { usePersons } from "../../../hooks/usePersons";
@@ -36,10 +35,13 @@ import { TransactionSummary } from "./TransactionSummary";
 /**
  * Refund entry in the workspace (R1-16), opened from a processed expense. Shows the original
  * and how much is left to refund, caps the refund at that, and sends the money back to the
- * account the expense was paid from (posting matrix §4). Save Draft is the basic save; the
- * classic dialog's one-click refund stays on the expense page until R1-17's Save & Process.
+ * account the expense was paid from (posting matrix §4). Opens a stored refund draft for
+ * editing too, and saves with Save Draft or Save & Process (R1-17).
  */
-export const RefundForm: FC<{ refundOfId: number }> = ({ refundOfId }) => {
+export const RefundForm: FC<{ refundOfId: number; draft?: TransactionJson }> = ({
+    refundOfId,
+    draft,
+}) => {
     const originalQuery = useTransaction(refundOfId);
     const original = originalQuery.data;
 
@@ -86,11 +88,13 @@ export const RefundForm: FC<{ refundOfId: number }> = ({ refundOfId }) => {
             </Alert>
         );
     }
-    return <RefundEntry original={original} />;
+    return <RefundEntry original={original} draft={draft} />;
 };
 
-const RefundEntry: FC<{ original: TransactionJson }> = ({ original }) => {
-    const navigate = useNavigate();
+const RefundEntry: FC<{ original: TransactionJson; draft?: TransactionJson }> = ({
+    original,
+    draft,
+}) => {
     const refundable = useRefundableAmount(original.id, true);
     const { data: accounts = [] } = useAccounts();
     const { data: stores = [] } = useStores();
@@ -101,19 +105,31 @@ const RefundEntry: FC<{ original: TransactionJson }> = ({ original }) => {
         accounts.find((a) => a.id === original.payAccountId)?.name ??
         `account #${original.payAccountId}`;
 
-    const { mutateAsync: addTransaction, isPending: saving } = useAddTransaction();
-    const submitting = useRef(false);
-    const [input, setInput] = useState<RefundInput>(() => ({
-        date: todayLocal(),
-        total: "",
-        tax: "",
-        notes: "",
-    }));
+    const { save, savingMode, failure, edited } = useWorkspaceSave(draft?.id ?? null);
+    const [input, setInput] = useState<RefundInput>(() =>
+        draft
+            ? {
+                  date: dateOnly(draft.date),
+                  total: moneyText(draft.grandTotal),
+                  tax: moneyText(draft.taxTotal, true),
+                  notes: draft.notes ?? "",
+              }
+            : { date: todayLocal(), total: "", tax: "", notes: "" },
+    );
     const [showErrors, setShowErrors] = useState(false);
-    const [saveError, setSaveError] = useState<string | null>(null);
 
     const errors: RefundErrors = validateRefund(input, remainingCents);
-    const shown = (field: RefundField) => (showErrors ? errors[field] : undefined);
+    // A failed save's field (R1-09), as this form names it. Cleared by the next edit.
+    const SERVER_FIELDS: Record<string, RefundField> = {
+        date: "date",
+        grandTotal: "total",
+        subtotal: "total",
+        taxTotal: "tax",
+    };
+    const serverField = failure?.field ? SERVER_FIELDS[failure.field] : undefined;
+    const shown = (field: RefundField) =>
+        (showErrors ? errors[field] : undefined) ??
+        (serverField === field ? failure?.message : undefined);
     const { subtotalCents } = amountsOf({
         ...input,
         payAccountId: null,
@@ -136,27 +152,31 @@ const RefundEntry: FC<{ original: TransactionJson }> = ({ original }) => {
 
     const set = <K extends keyof RefundInput>(key: K, value: RefundInput[K]) => {
         setInput((previous) => ({ ...previous, [key]: value }));
-        setSaveError(null);
+        edited();
     };
 
-    const onSubmit = async (event: FormEvent) => {
+    const onSubmit = (event: FormEvent) => {
         event.preventDefault();
-        if (submitting.current) return; // The button says "Saving…" while a save is in flight.
+        submit("draft");
+    };
+
+    const submit = async (mode: SaveMode) => {
+        if (savingMode) return; // The buttons say "Saving…" while a save is in flight.
         const firstInvalid = fieldOrder.find((field) => errors[field]);
         if (firstInvalid) {
             setShowErrors(true);
             setTimeout(() => refs[firstInvalid].current?.focus());
             return;
         }
-        submitting.current = true;
-        try {
-            const saved = await addTransaction(buildRefund(input, original));
-            navigate(`/transactions/${saved.id}`);
-        } catch (error) {
-            submitting.current = false;
-            setSaveError(error instanceof Error ? error.message : "The refund could not be saved.");
-        }
+        await save(mode, buildRefund(input, original));
     };
+
+    // After a failed save, go to the field the server named.
+    useEffect(() => {
+        if (serverField) setTimeout(() => refs[serverField].current?.focus());
+        // Only when a new failure arrives.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [failure]);
 
     return (
         <Stack spacing={3}>
@@ -300,25 +320,11 @@ const RefundEntry: FC<{ original: TransactionJson }> = ({ original }) => {
                             onChange={(e) => set("notes", e.target.value)}
                         />
                     </Grid>
-                    {saveError && (
-                        <Grid size={12}>
-                            <Alert severity="error">{saveError}</Alert>
-                        </Grid>
-                    )}
                     <Grid size={12}>
-                        <Stack direction="row" spacing={2} alignItems="center">
-                            <Button
-                                type="submit"
-                                variant="contained"
-                                disabled={saving}
-                                sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
-                            >
-                                {saving ? "Saving…" : "Save Draft"}
-                            </Button>
-                            <Typography variant="body2" color="text.secondary">
-                                Saved as a draft refund: process it to return the money.
-                            </Typography>
-                        </Stack>
+                        <SaveFailureAlert failure={failure} />
+                    </Grid>
+                    <Grid size={12}>
+                        <SaveActions savingMode={savingMode} onProcess={() => submit("process")} />
                     </Grid>
                 </Grid>
             </Box>

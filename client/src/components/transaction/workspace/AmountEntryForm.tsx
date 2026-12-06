@@ -1,5 +1,4 @@
 import { FC, FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import {
     Alert,
     Autocomplete,
@@ -7,13 +6,14 @@ import {
     Button,
     Grid,
     InputAdornment,
-    Stack,
     TextField,
     Typography,
 } from "@mui/material";
-import { AccountJson } from "../../../model/PersofiModels";
+import { AccountJson, TransactionJson } from "../../../model/PersofiModels";
 import { useAccounts } from "../../../hooks/useAccounts";
-import { useAddTransaction } from "../../../hooks/useTransactions";
+import { SaveMode } from "../../../api/TransactionsApi";
+import { SaveActions, SaveFailureAlert, useWorkspaceSave } from "./workspaceSave";
+import { dateOnly, moneyText } from "./drafts";
 import { todayLocal } from "./quickExpense";
 import { byName } from "./lists";
 import {
@@ -31,10 +31,13 @@ import { TRANSACTION_TYPE_LABELS } from "./transactionLabels";
 /**
  * Income, Transfer and Credit payment in the workspace (R1-16): a date, the accounts the
  * money moves between and one amount. Each account picker offers only the account types the
- * posting matrix allows on that side. Save Draft is the basic save; R1-17 adds Save & Process.
+ * posting matrix allows on that side. It also opens a stored draft for editing, and saves with
+ * Save Draft or Save & Process (R1-17).
  */
-export const AmountEntryForm: FC<{ type: AmountEntryType }> = ({ type }) => {
-    const navigate = useNavigate();
+export const AmountEntryForm: FC<{ type: AmountEntryType; draft?: TransactionJson }> = ({
+    type,
+    draft,
+}) => {
     const sides = ACCOUNT_SIDES[type];
     const accountsQuery = useAccounts();
     const active = useMemo(
@@ -46,19 +49,20 @@ export const AmountEntryForm: FC<{ type: AmountEntryType }> = ({ type }) => {
     const fromOptions = sides.from ? optionsFor(sides.from) : [];
     const toOptions = optionsFor(sides.to);
 
-    const { mutateAsync: addTransaction, isPending: saving } = useAddTransaction();
-    // Set synchronously on submit, so two quick submits can't both start a request.
-    const submitting = useRef(false);
+    const { save, savingMode, failure, edited } = useWorkspaceSave(draft?.id ?? null);
 
-    const [input, setInput] = useState<AmountEntryInput>(() => ({
-        date: todayLocal(),
-        fromAccountId: null,
-        toAccountId: null,
-        amount: "",
-        notes: "",
-    }));
+    const [input, setInput] = useState<AmountEntryInput>(() =>
+        draft
+            ? {
+                  date: dateOnly(draft.date),
+                  fromAccountId: draft.payAccountId,
+                  toAccountId: draft.counterpartyAccountId,
+                  amount: moneyText(draft.amount),
+                  notes: draft.notes ?? "",
+              }
+            : { date: todayLocal(), fromAccountId: null, toAccountId: null, amount: "", notes: "" },
+    );
     const [showErrors, setShowErrors] = useState(false);
-    const [saveError, setSaveError] = useState<string | null>(null);
 
     // Only an account its picker shows counts (the R1-14 rule): validation and the request
     // match what the form displays.
@@ -70,7 +74,17 @@ export const AmountEntryForm: FC<{ type: AmountEntryType }> = ({ type }) => {
         toAccountId: toAccount?.id ?? null,
     };
     const errors: AmountEntryErrors = validateAmountEntry(type, shownInput);
-    const shown = (field: AmountEntryField) => (showErrors ? errors[field] : undefined);
+    // A failed save's field (R1-09), as this form names it. Cleared by the next edit.
+    const SERVER_FIELDS: Record<string, AmountEntryField> = {
+        date: "date",
+        payAccountId: "fromAccountId",
+        counterpartyAccountId: "toAccountId",
+        amount: "amount",
+    };
+    const serverField = failure?.field ? SERVER_FIELDS[failure.field] : undefined;
+    const shown = (field: AmountEntryField) =>
+        (showErrors ? errors[field] : undefined) ??
+        (serverField === field ? failure?.message : undefined);
 
     const refs = {
         date: useRef<HTMLInputElement>(null),
@@ -90,30 +104,31 @@ export const AmountEntryForm: FC<{ type: AmountEntryType }> = ({ type }) => {
 
     const set = <K extends keyof AmountEntryInput>(key: K, value: AmountEntryInput[K]) => {
         setInput((previous) => ({ ...previous, [key]: value }));
-        setSaveError(null);
+        edited();
     };
 
-    const onSubmit = async (event: FormEvent) => {
+    const onSubmit = (event: FormEvent) => {
         event.preventDefault();
-        if (submitting.current) return; // The button says "Saving…" while a save is in flight.
+        submit("draft");
+    };
+
+    const submit = async (mode: SaveMode) => {
+        if (savingMode) return; // The buttons say "Saving…" while a save is in flight.
         const firstInvalid = fieldOrder.find((field) => errors[field]);
         if (firstInvalid) {
             setShowErrors(true);
             setTimeout(() => refs[firstInvalid].current?.focus());
             return;
         }
-        submitting.current = true;
-        try {
-            const saved = await addTransaction(buildAmountEntry(type, shownInput));
-            navigate(`/transactions/${saved.id}`);
-        } catch (error) {
-            submitting.current = false;
-            // Keep everything the user typed; say what went wrong.
-            setSaveError(
-                error instanceof Error ? error.message : "The transaction could not be saved.",
-            );
-        }
+        await save(mode, buildAmountEntry(type, shownInput));
     };
+
+    // After a failed save, go to the field the server named.
+    useEffect(() => {
+        if (serverField) setTimeout(() => refs[serverField].current?.focus());
+        // Only when a new failure arrives.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [failure]);
 
     const accountPicker = (
         side: AccountSide,
@@ -244,26 +259,20 @@ export const AmountEntryForm: FC<{ type: AmountEntryType }> = ({ type }) => {
                     />
                 </Grid>
 
-                {saveError && (
-                    <Grid size={12}>
-                        <Alert severity="error">{saveError}</Alert>
-                    </Grid>
-                )}
+                <Grid size={12}>
+                    <SaveFailureAlert failure={failure} />
+                </Grid>
 
                 <Grid size={12}>
-                    <Stack direction="row" spacing={2} alignItems="center">
-                        <Button
-                            type="submit"
-                            variant="contained"
-                            disabled={saving}
-                            sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
-                        >
-                            {saving ? "Saving…" : "Save Draft"}
-                        </Button>
-                        <Typography variant="body2" color="text.secondary">
-                            Saved as a draft: it changes no balance until it is processed.
-                        </Typography>
-                    </Stack>
+                    <SaveActions
+                        savingMode={savingMode}
+                        disabledReason={
+                            accountsFailed
+                                ? "Accounts couldn't load, so it can't be saved yet. Retry above."
+                                : null
+                        }
+                        onProcess={() => submit("process")}
+                    />
                 </Grid>
             </Grid>
         </Box>

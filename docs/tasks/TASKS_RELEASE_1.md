@@ -502,17 +502,64 @@ Verification (2026-12-05):
   - Balances matched the posting matrix: Debit 1000 + 1500.50 − 250 − 10 = 2240.50; Cash 50 + 250 = 300; Credit 0 + 19.99 − 10 − 14.99 = −5.
   - Refundable went 19.99 → 5.00, and a 6.00 refund was refused with 409 `REFUND_EXCEEDS_REMAINING`.
 
-### [ ] R1-17 — Save Draft, Save & Process, and Error Recovery (M)
+### [x] R1-17 — Save Draft, Save & Process, and Error Recovery (M)
 
 Plan: Step 8. Depends on: R1-07, R1-09, R1-13.
 
-- **Save Draft** calls `POST /api/transactions` for a new transaction or `PUT /api/transactions/:id` for an existing draft.
-- **Save & Process** calls `POST /api/transactions/process` for a new transaction or `PUT /api/transactions/:id/process` for an existing draft. It is always one request; the client never saves and then processes in two calls (R1-07).
-- Generate one idempotency key per submission, and reuse it when retrying that same submission. If the user edits the form after a failure, the next submission gets a new key.
-- Buttons stay in fixed positions. A disabled button always shows the reason.
-- Show server errors next to the matching field (using `field` from R1-09) and as a form-level message.
-- Keep the form contents after any recoverable error, including network failures and 409s.
-- After success, go to the list or reset for the next entry. Choose one, or offer "Save & New".
+Decisions:
+- **After a save, the saved transaction opens**, with a banner:
+  - A Save Draft opens the draft in its workspace form, still editable ("Draft saved…").
+  - A Save & Process opens the read-only view ("Processed: the balances are updated…").
+  - There's no Save & New; **New Transaction** is one click from the list.
+- **Drafts are edited in the workspace.** `/transactions/:id` for a draft opens its form (expense, income/transfer/credit payment, or refund) filled in as saved; a draft with details opens with them shown. Starting-balance drafts keep the summary. **Edit in classic form** stays as a secondary action until R1-20. The draft form is keyed by the draft's stored content. When the draft changes underneath it (e.g. saved from the classic editor), the form starts over from the stored values, so it never shows or saves back stale ones. A refetch of unchanged data keeps what was typed (review fix).
+- **Enter saves a draft** (the safe action: no balance change). Save & Process is always a click.
+- **The classic one-click refund is gone** from the expense page: Save & Process on the workspace refund replaces it (the R1-16 decision's end point).
+- The server names no `field` for `BACKDATED_TRANSACTION` (checked against the API), so the client maps that code to the date field.
+
+- [x] **Save Draft** calls `POST /api/transactions` for a new transaction or `PUT /api/transactions/:id` for an existing draft. Tests (`WorkspaceSave.test.tsx`): "Save Draft POSTs to /api/transactions with a key…", "saves an expense draft with PUT /:id…", "opens a refund draft in the refund form…".
+- [x] **Save & Process** calls `POST /api/transactions/process` for a new transaction or `PUT /api/transactions/:id/process` for an existing draft, always as one request (`saveTransaction` in `api/TransactionsApi.ts`). Tests: "Save & Process is one POST to /process with a key…", "…processes it with PUT /:id/process", "opens an income draft in its form and processes it".
+- [x] One idempotency key per submission (`useWorkspaceSave` in `workspaceSave.tsx`):
+  - A retry of the same submission reuses the key: same button, no edits since.
+  - An edit, or switching between the two buttons, starts a new submission with a new key.
+  - After `IDEMPOTENCY_KEY_REUSED` the next attempt gets a fresh key.
+  - A replayed success (200) counts as success.
+  - Tests: "keeps the form after a network failure; a retry reuses the key, an edit or the other button gets a new one", "gets a fresh key after the server says the key was used for a different request", "treats a replayed save… as success", and in `QuickExpenseForm.test.tsx` "keeps what was typed and shows the server's reason…" (same key on retry).
+- [x] Buttons stay in fixed positions: Save Draft, then Save & Process (`SaveActions`).
+  - A disabled button shows the reason next to it, linked by `aria-describedby`. While saving it says so; when accounts can't load, it says so.
+  - One save at a time, enforced by a synchronous guard. It's tested with two submits in one React batch, which only the guard can stop.
+  - Tests: "disables both buttons with the reason when accounts can't load", "sends one request at a time, whichever button is pressed", and the R1-14 failed-list test.
+- [x] Server errors show next to the matching field (using `field`, R1-09) and as a form-level message ("Save failed" alert), and the field gets focus.
+  - Expense: date, pay account, total (for `grandTotal`/`subtotal`), tax, store, person.
+  - Item errors (`items[i].description|quantity|unitPrice|lineTotal`) go to the i-th row that was sent, skipping blank rows.
+  - Income/transfer/payment: date, from, to, amount. Refund: date, total, tax.
+  - Other fields (e.g. `items[i].categoryId`, `refundOfId`, `Idempotency-Key`) appear in the form-level message only.
+  - Focus goes to the named field: a main field, the store or person picker (opening the details), or the named input of the item row, including its pickers (review fix).
+  - Tests: "shows a 409 next to the field it names and as a form message, keeping the draft editable", "puts an item error on the row that was sent at that position, skipping blank rows" (which checks the focus too), "focuses the Store picker when the server names the store…", "keeps what was typed and shows the server's reason…". Stale drafts: "starts the form over when the draft changes underneath it…", which edits an Income draft in the real classic dialog and checks the next Save Draft sends the new amount; and "keeps what was typed when the draft is refetched unchanged".
+- [x] The form keeps its contents after any recoverable error, including network failures and 409s. A network failure says "Couldn't reach the server. Nothing was lost…". Tests: the network-failure and 409 tests above; "keeps the rows after a failed save".
+- [x] After success, go to the saved transaction (see Decisions). Tests: the Save Draft and Save & Process tests above.
+
+Verification (2026-12-05):
+- 176 client tests pass. Lint (0 errors; the 70 warnings were all there before), typecheck, format and build pass in `client/`.
+- Fourteen rules were broken on purpose and the tests caught each one:
+  1. a new key on every attempt;
+  2. an edit keeping the old key;
+  3. switching buttons keeping the old key;
+  4. no synchronous guard;
+  5. existing drafts POSTed;
+  6. process sent to the draft endpoint;
+  7. no `Idempotency-Key` header;
+  8. a reused-key error keeping the key;
+  9. a server field not mapped to its input;
+  10. an item error on the wrong row;
+  11. expense drafts not editable in the workspace;
+  12. the draft id dropped;
+  13. buttons not disabled when accounts fail;
+  14. `BACKDATED_TRANSACTION` not mapped to the date.
+  15. After the review fixes, four more: no remount when the draft changes; a remount on every render; item errors not focused; store errors not focused.
+- Real API on a disposable database:
+  - Save & Process new: 201. The same key and body again: 200, replayed, with the balance applied once (Credit 12). The same key with another body: 409 `IDEMPOTENCY_KEY_REUSED`.
+  - Draft POST 201 → PUT 200 → PUT /process 200, and its retry is replayed (Debit 1175).
+  - Updating a processed transaction: 409 `TRANSACTION_PROCESSED`. Back-dated: 409 `BACKDATED_TRANSACTION` with no field. An unknown item category: 400 with field `items[1].categoryId`.
 
 ### [ ] R1-18 — List Ordering and Drafts (S)
 

@@ -7,6 +7,7 @@ import {
     deleteTransaction,
     processTransaction,
     fetchRefundableAmount,
+    saveTransaction,
 } from "../api/TransactionsApi";
 
 export const useTransactions = () => {
@@ -70,6 +71,18 @@ export const useProcessTransaction = () => {
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["transactions"] });
             queryClient.invalidateQueries({ queryKey: ["balances"] });
+        },
+    });
+};
+
+/** Save Draft or Save & Process from the workspace (R1-17). Processing changes balances. */
+export const useSaveTransaction = () => {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: saveTransaction,
+        onSuccess: (_saved, { mode }) => {
+            queryClient.invalidateQueries({ queryKey: ["transactions"] });
+            if (mode === "process") queryClient.invalidateQueries({ queryKey: ["balances"] });
         },
     });
 };
