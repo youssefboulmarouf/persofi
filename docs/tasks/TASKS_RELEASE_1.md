@@ -561,13 +561,40 @@ Verification (2026-12-05):
   - Draft POST 201 → PUT 200 → PUT /process 200, and its retry is replayed (Debit 1175).
   - Updating a processed transaction: 409 `TRANSACTION_PROCESSED`. Back-dated: 409 `BACKDATED_TRANSACTION` with no field. An unknown item category: 400 with field `items[1].categoryId`.
 
-### [ ] R1-18 — List Ordering and Drafts (S)
+### [x] R1-18 — List Ordering and Drafts (S)
 
 Plan: Step 9. Depends on: nothing on the backend; the UI needs R1-12. Fixes: D9.
 
-- Sort `GET /api/transactions` by `date desc, id desc` on the server. Remove any client re-sorting that conflicts with it.
-- Show a Draft/Processed status chip, and add a Draft filter to `TransactionsFilter`.
-- Clicking a draft opens it in the workspace to resume.
+- [x] Sort `GET /api/transactions` by `date desc, id desc` on the server. Remove any client re-sorting that conflicts with it.
+  - `TransactionService.get` orders by `date desc, id desc`.
+  - The client's sort is gone. It sorted by date *ascending*, despite its "newest first" comment. Filtering now lives in `transactionFilters.ts` and keeps the order it receives.
+  - Tests: backend "GET /api/transactions → newest date first, the later id first on the same day" (three drafts created out of order, two on the same day; the whole list is also checked to be sorted). Client: "keeps the server's order and never re-sorts" and "keeps the server's order and marks each row Draft or Processed".
+- [x] Show a Draft/Processed status chip, and add a Draft filter to `TransactionsFilter`.
+  - The "Processed" ✓/✗ column is now "Status", with a "Draft" or "Processed" chip.
+  - The "Unprocessed" checkbox is replaced by Status: All / Drafts / Processed (default All, so the default list is unchanged). The type field, which was labelled "Categories", is now labelled "Type".
+  - The list defaults to dates from the first of this month, so older drafts could be invisible. When the dates hide drafts that match the other filters, an info alert says "N more drafts are outside the selected dates", with a "Show all dates" button.
+  - Tests: "filters by status", "counts the drafts the dates hide, and only those that match the other filters", "filters to drafts or processed with the Status filter", "says how many drafts the dates hide, and shows them on request".
+  - Review fix: a filter that shrinks the list while on a later page showed an empty table, because the shared `usePaginationController` kept the old page. The hook now moves to the last page that exists. This fixes every list that uses it, and deletions too. Test: "still shows the matches when a filter shrinks the list from a later page" (page 2 of All, then Drafts, then back to All on page 1).
+- [x] Clicking a draft opens it in the workspace to resume.
+  - Clicking a row opens `/transactions/:id`: a draft opens in the workspace form (R1-17), a processed transaction opens read-only. The existing "Open transaction N" button stays as the keyboard path.
+  - The expand toggle and the action buttons don't open the row. The toggle now has a label ("Show/Hide items of transaction N"), and the items row spans all 10 columns (it said 8).
+  - Tests: "opens a draft in the workspace when its row is clicked", "doesn't open the row when its own buttons are used".
+
+Verification (2026-12-05):
+- Backend: 424 tests in 19 suites pass. Client: 186 tests pass. Lint (0 errors; the warnings were all there before: 69 in the client, one fewer after the review fix, and 42 in the app), typecheck, format and build pass.
+- Rules broken on purpose, each caught by the tests:
+  1. no server `orderBy`;
+  2. the old ascending client sort put back;
+  3. the Drafts filter ignored;
+  4. the Processed filter ignored;
+  5. hidden processed transactions counted as drafts;
+  6. the chip always "Draft";
+  7. a row click doing nothing;
+  8. the toggle click also opening the row;
+  9. action clicks also opening the row;
+  10. "Show all dates" doing nothing;
+  11. the hint never shown.
+  12. After the review fix, two more: the page not clamped; the page clamped but not stored, so the old page came back.
 
 ### [ ] R1-19 — Narrow React Query Caching (S)
 

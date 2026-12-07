@@ -44,6 +44,8 @@ export class TransactionService extends BaseService {
         return (
             await this.prisma.transaction.findMany({
                 include: { items: true },
+                // Newest first (D9). Same-day transactions: the later one first, by id.
+                orderBy: [{ date: "desc" }, { id: "desc" }],
             })
         ).map((data) => TransactionJson.from(data, "stored"));
     }

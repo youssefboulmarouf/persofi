@@ -1,22 +1,15 @@
 import React from "react";
-import { Checkbox, FormControlLabel, Stack, TextField } from "@mui/material";
+import { MenuItem, Stack, TextField } from "@mui/material";
 import TableSearch from "../common/TableSearch";
 import { TransactionTypeEnum } from "../../model/PersofiModels";
 import Autocomplete from "@mui/material/Autocomplete";
+import { StatusFilter, TransactionFilters } from "./transactionFilters";
 import { DatePicker, LocalizationProvider } from "@mui/x-date-pickers";
 import { AdapterDateFns } from "@mui/x-date-pickers/AdapterDateFns";
 
-interface FilterProps {
-    searchTerm: string;
-    type: TransactionTypeEnum | null;
-    unprocessed: boolean;
-    startDate: Date | null;
-    endDate: Date | null;
-}
-
 interface TransactionsFilterProps {
-    filters: FilterProps;
-    setFilters: (filters: FilterProps) => void;
+    filters: TransactionFilters;
+    setFilters: (filters: TransactionFilters) => void;
 }
 
 const TransactionsFilter: React.FC<TransactionsFilterProps> = ({ filters, setFilters }) => {
@@ -38,7 +31,7 @@ const TransactionsFilter: React.FC<TransactionsFilterProps> = ({ filters, setFil
                 getOptionLabel={(o) => o}
                 value={filters.type}
                 onChange={(e, nv) => setFilters({ ...filters, type: nv })}
-                renderInput={(params) => <TextField {...params} label="Categories" />}
+                renderInput={(params) => <TextField {...params} label="Type" />}
                 sx={{ minWidth: 180 }}
                 size="small"
             />
@@ -66,15 +59,18 @@ const TransactionsFilter: React.FC<TransactionsFilterProps> = ({ filters, setFil
                 />
             </LocalizationProvider>
 
-            <FormControlLabel
-                control={
-                    <Checkbox
-                        checked={filters.unprocessed}
-                        onChange={(e) => setFilters({ ...filters, unprocessed: e.target.checked })}
-                    />
-                }
-                label="Unprocessed"
-            />
+            <TextField
+                select
+                label="Status"
+                size="small"
+                value={filters.status}
+                onChange={(e) => setFilters({ ...filters, status: e.target.value as StatusFilter })}
+                sx={{ minWidth: 140 }}
+            >
+                <MenuItem value="all">All</MenuItem>
+                <MenuItem value="draft">Drafts</MenuItem>
+                <MenuItem value="processed">Processed</MenuItem>
+            </TextField>
         </Stack>
     );
 };

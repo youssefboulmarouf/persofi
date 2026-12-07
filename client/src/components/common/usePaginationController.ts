@@ -23,12 +23,17 @@ export const usePaginationController = <T>(listData: T[]): PaginationController<
     ]);
 
     const count = listData.length;
-    const sliceFrom = page * rowsPerPage;
-    const sliceTo = page * rowsPerPage + rowsPerPage;
+    // When the list shrinks (a filter, a deletion), the page may no longer exist: stay on the
+    // last page that does, rather than slicing past the end and showing an empty table.
+    const lastPage = rowsPerPage > 0 ? Math.max(0, Math.ceil(count / rowsPerPage) - 1) : 0;
+    const currentPage = Math.min(page, lastPage);
+    if (currentPage !== page) setPage(currentPage);
+    const sliceFrom = currentPage * rowsPerPage;
+    const sliceTo = currentPage * rowsPerPage + rowsPerPage;
 
     const data = useMemo(() => {
         return rowsPerPage > 0 ? listData.slice(sliceFrom, sliceTo) : listData;
-    }, [listData, page, rowsPerPage]);
+    }, [listData, sliceFrom, sliceTo, rowsPerPage]);
 
     const changePage = (event: any, newPage: number) => {
         setPage(newPage);
@@ -44,7 +49,7 @@ export const usePaginationController = <T>(listData: T[]): PaginationController<
         count,
         rowsPerPageOptions,
         rowsPerPage,
-        page,
+        page: currentPage,
         changePage,
         changeRowsPerPage,
     };

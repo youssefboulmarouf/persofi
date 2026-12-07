@@ -1,7 +1,7 @@
 import { FC, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Breadcrumb from "../common/Breadcrumb";
-import { Button, Card, CardContent, Grid } from "@mui/material";
+import { Alert, Button, Card, CardContent, Grid } from "@mui/material";
 import { Stack } from "@mui/system";
 import TableCallToActionButton from "../common/TableCallToActionButton";
 import Box from "@mui/material/Box";
@@ -18,16 +18,9 @@ import { TransactionsList } from "./TransactionsList";
 import { TransactionDialog } from "./TransactionDialog";
 import { TransactionRefundDialog } from "./TransactionRefundDialog";
 import { getFirstDayOfCurrentMonth } from "../common/Utilities";
+import { TransactionFilters, filterTransactions } from "./transactionFilters";
 import { useAccounts } from "../../hooks/useAccounts";
 import { useProducts } from "../../hooks/useProducts";
-
-interface FilterProps {
-    searchTerm: string;
-    type: TransactionTypeEnum | null;
-    unprocessed: boolean;
-    startDate: Date | null;
-    endDate: Date | null;
-}
 
 const bCrumb = [{ to: "/", title: "Home" }, { title: "Transactions" }];
 
@@ -51,10 +44,10 @@ const emptyTransaction: TransactionJson = {
 
 export const Transactions: FC = () => {
     const navigate = useNavigate();
-    const [filters, setFilters] = useState<FilterProps>({
+    const [filters, setFilters] = useState<TransactionFilters>({
         searchTerm: "",
         type: null,
-        unprocessed: false,
+        status: "all",
         startDate: getFirstDayOfCurrentMonth(),
         endDate: null,
     });
@@ -71,43 +64,11 @@ export const Transactions: FC = () => {
     const { data: productsData } = useProducts();
     const products = productsData || [];
 
-    const filteredTransactions = useMemo(() => {
-        const q = (filters.searchTerm ?? "").toLowerCase().trim();
-
-        // Normalize date bounds
-        const startTs = filters.startDate ? new Date(filters.startDate).setHours(0, 0, 0, 0) : null;
-        const endTs = filters.endDate ? new Date(filters.endDate).setHours(23, 59, 59, 999) : null;
-
-        const typeIsSet = filters.type !== undefined && filters.type !== null;
-
-        const results = transactions.filter((t) => {
-            // The date field is typed as Date but arrives as an ISO string from JSON.
-            // Slice to YYYY-MM-DD and append local midnight to avoid UTC→local day shift.
-            const dateStr = String(t.date).slice(0, 10);
-            const tTime = new Date(dateStr + "T00:00:00").getTime();
-            if (Number.isNaN(tTime)) return false;
-
-            const nonInitBalance = t.type !== TransactionTypeEnum.INIT_BALANCE;
-            const notesMatch = q ? (t.notes ?? "").toLowerCase().includes(q) : true;
-            const typeMatch = typeIsSet ? t.type === filters.type : true;
-            const unprocessedMatch = filters.unprocessed ? !t.processed : true;
-
-            const startMatch = startTs != null ? tTime >= startTs : true;
-            const endMatch = endTs != null ? tTime <= endTs : true;
-
-            return (
-                nonInitBalance &&
-                notesMatch &&
-                typeMatch &&
-                unprocessedMatch &&
-                startMatch &&
-                endMatch
-            );
-        });
-
-        // Sort by date descending (newest first)
-        return results.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
-    }, [transactions, filters]);
+    // Kept in the server's order: newest first, then the later one on the same day (R1-18).
+    const { shown: filteredTransactions, hiddenDrafts } = useMemo(
+        () => filterTransactions(transactions, filters),
+        [transactions, filters],
+    );
 
     const processTransaction = async (tx: TransactionJson) => {
         await processTx(tx);
@@ -148,6 +109,31 @@ export const Transactions: FC = () => {
                                 />
                             </Stack>
                         </Stack>
+                        {hiddenDrafts > 0 && filters.status !== "processed" && (
+                            <Alert
+                                severity="info"
+                                sx={{ mt: 2 }}
+                                aria-label="Drafts outside the dates"
+                                action={
+                                    <Button
+                                        color="inherit"
+                                        onClick={() =>
+                                            setFilters({
+                                                ...filters,
+                                                startDate: null,
+                                                endDate: null,
+                                            })
+                                        }
+                                    >
+                                        Show all dates
+                                    </Button>
+                                }
+                            >
+                                {hiddenDrafts === 1
+                                    ? "1 more draft is outside the selected dates."
+                                    : `${hiddenDrafts} more drafts are outside the selected dates.`}
+                            </Alert>
+                        )}
                         <Box sx={{ overflowX: "auto" }} mt={3}>
                             <TransactionsList
                                 transactions={filteredTransactions}

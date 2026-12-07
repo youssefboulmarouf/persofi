@@ -1,6 +1,7 @@
 import React, { Fragment, useState } from "react";
 import Typography from "@mui/material/Typography";
 import {
+    Chip,
     Collapse,
     IconButton,
     Table,
@@ -11,8 +12,6 @@ import {
 } from "@mui/material";
 import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
 import KeyboardArrowUpIcon from "@mui/icons-material/KeyboardArrowUp";
-import CheckIcon from "@mui/icons-material/Check";
-import ClearIcon from "@mui/icons-material/Clear";
 import EditButton from "../common/buttons/EditButton";
 import DeleteButton from "../common/buttons/DeleteButton";
 import { usePaginationController } from "../common/usePaginationController";
@@ -114,7 +113,7 @@ export const TransactionsList: React.FC<TransactionsListProps> = ({
                     </TableCell>
                     <TableCell>
                         <Typography variant="h6" fontSize="14px">
-                            Processed
+                            Status
                         </Typography>
                     </TableCell>
                     <TableCell>
@@ -133,9 +132,20 @@ export const TransactionsList: React.FC<TransactionsListProps> = ({
             <TableBody>
                 {paginationController.data.map((tx) => (
                     <Fragment key={tx.id}>
-                        <TableRow>
-                            <TableCell>
-                                <IconButton size="small" onClick={() => toggleRow(tx.id)}>
+                        {/* Clicking a row opens it: a draft resumes in the workspace, a processed
+                            transaction opens read-only (R1-18). The cells with their own buttons
+                            keep their clicks to themselves. */}
+                        <TableRow
+                            hover
+                            onClick={() => navigate(`/transactions/${tx.id}`)}
+                            sx={{ cursor: "pointer" }}
+                        >
+                            <TableCell onClick={(e) => e.stopPropagation()}>
+                                <IconButton
+                                    size="small"
+                                    aria-label={`${openRows[tx.id] ? "Hide" : "Show"} items of transaction ${tx.id}`}
+                                    onClick={() => toggleRow(tx.id)}
+                                >
                                     {openRows[tx.id] ? (
                                         <KeyboardArrowUpIcon />
                                     ) : (
@@ -162,18 +172,17 @@ export const TransactionsList: React.FC<TransactionsListProps> = ({
                                     : "-"}
                             </TableCell>
                             <TableCell>
-                                <IconButton color={tx.processed ? "success" : "error"}>
-                                    {tx.processed ? (
-                                        <CheckIcon width={22} />
-                                    ) : (
-                                        <ClearIcon width={22} />
-                                    )}
-                                </IconButton>
+                                <Chip
+                                    size="small"
+                                    variant="outlined"
+                                    label={tx.processed ? "Processed" : "Draft"}
+                                    color={tx.processed ? "success" : "warning"}
+                                />
                             </TableCell>
 
                             <TableCell>{tx.grandTotal === 0 ? tx.amount : tx.grandTotal}</TableCell>
 
-                            <TableCell align="right">
+                            <TableCell align="right" onClick={(e) => e.stopPropagation()}>
                                 <IconActionButton
                                     tooltip="Open in workspace"
                                     aria-label={`Open transaction ${tx.id}`}
@@ -218,7 +227,7 @@ export const TransactionsList: React.FC<TransactionsListProps> = ({
                         </TableRow>
 
                         <TableRow>
-                            <TableCell colSpan={8} sx={{ p: 0, border: 0 }}>
+                            <TableCell colSpan={10} sx={{ p: 0, border: 0 }}>
                                 <Collapse in={openRows[tx.id]} timeout="auto" unmountOnExit>
                                     <Table
                                         size="small"

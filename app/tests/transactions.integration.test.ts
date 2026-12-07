@@ -95,6 +95,51 @@ describe("Accounts API", () => {
     });
 });
 
+describe("Transactions API – List order (R1-18)", () => {
+    let accountId: number;
+
+    beforeAll(async () => {
+        accountId = (await createDebitAccount("Order Test")).id;
+    });
+    afterAll(async () => {
+        await cleanupAccount(accountId);
+    });
+
+    const draft = (date: string, notes: string) =>
+        prisma.transaction.create({
+            data: {
+                date: new Date(date),
+                type: "Income",
+                processed: false,
+                counterpartyAccountId: accountId,
+                subtotal: 0,
+                taxTotal: 0,
+                grandTotal: 0,
+                amount: 10,
+                notes,
+            },
+        });
+
+    it("GET /api/transactions → newest date first, the later id first on the same day", async () => {
+        // Created out of order, so insertion order can't pass for the right order.
+        const older = await draft("2031-03-10", "order-older");
+        const newest = await draft("2031-03-12", "order-newest");
+        const sameDayLater = await draft("2031-03-10", "order-same-day-later");
+
+        const res = await request(app).get("/api/transactions");
+        expect(res.status).toBe(200);
+        const ours = res.body
+            .filter((t: { notes: string }) => t.notes.startsWith("order-"))
+            .map((t: { id: number }) => t.id);
+        expect(ours).toEqual([newest.id, sameDayLater.id, older.id]);
+
+        // And the whole list follows the rule, whatever other tests left behind.
+        const keys = res.body.map((t: { date: string; id: number }) => [Date.parse(t.date), t.id]);
+        const sorted = [...keys].sort((a, b) => b[0] - a[0] || b[1] - a[1]);
+        expect(keys).toEqual(sorted);
+    });
+});
+
 describe("Transactions API – Create", () => {
     let debitAccountId: number;
 
