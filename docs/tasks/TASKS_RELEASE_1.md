@@ -642,12 +642,65 @@ Verification (2026-12-06):
   13. a restore that doesn't refetch.
   14. After the review fix, three more: the list fetch not cancelled; the transaction's fetch not cancelled; a cancelled first load never fetched again.
 
-### [ ] R1-20 — Parity Verification and Legacy Removal (S)
+### [x] R1-20 — Parity Verification and Legacy Removal (S)
 
 Plan: Step 9 exit / Step 23. Depends on: R1-13 … R1-19.
 
-- Checklist: expense (quick and itemized), income, transfer, credit payment, refund (partial and full), initial balance, draft edit, draft delete, processed view, and backup export/restore after the new flows.
-- Once every item passes, delete `TransactionDialog`, `TransactionItemDialog`, `TransactionRefundDialog` and any code only they use.
+Parity gap found and closed first: **deleting a draft** only existed in the classic dialog.
+- `workspace/DeleteDraftDialog.tsx` asks first ("Delete draft #N?"). On failure it stays open with the server's reason; the delete call now passes the server's message instead of a generic one.
+- It is on a draft's page (**Delete draft**, which returns to the list) and on draft rows in the list (processed rows don't offer it). The list then says "Draft #N deleted."
+- List actions without the classic dialogs:
+  - Edit is gone (clicking a row opens the draft, R1-18).
+  - Refund opens the workspace refund.
+  - Processing from the list now shows why it failed instead of failing silently, and its `console.log` is gone.
+  - One process runs at a time, and the list says so (review fix). The row being processed reads "Processing…", and a note above the list names it. Every process button is disabled until it finishes, and so is that row's delete. Hovering a disabled button says why. Before, a second click was dropped silently.
+
+- [x] Checklist, run through the real UI in Chrome against a disposable database (28/28 checks; a scratch Playwright script, not committed). Balances were checked against the API after every step. Credit is positive debt (posting matrix).
+  - [x] Initial balance: three accounts created in account setup (Debit 1000, Credit 0, Cash 50). Each got one processed starting balance.
+  - [x] Quick expense: Save & Process from the workspace; Visa 12.34.
+  - [x] Itemized expense: two rows (2 × 4.50 by unit price, 6.00 by line total) saved as a draft. The draft stored both rows and didn't touch the balance. It reopened with its rows, then Save & Process; Debit 970.
+  - [x] Income +500 (1470), transfer Debit → Cash 100 (1370 / 150), credit payment Debit → Visa 12.34 (1357.66 / 0).
+  - [x] Refund, partial then full: 10 of the itemized expense (1367.66), then "Refund all 20.00" (1387.66). The server then reports 0 left, the refund page says "0.00 of 30.00", and a further refund is refused before sending.
+  - [x] Draft edit: an income draft opened from the list by clicking its row, changed 70 → 75, saved as the same draft; balance unchanged.
+  - [x] Draft delete: from its page (404 afterwards, list says "Draft #11 deleted.") and from a list row; balances unchanged.
+  - [x] Processed view: read-only, no form, no delete, Refund offered.
+  - [x] Backup export/restore after the new flows: Settings → Download Backup, then a processed income after the backup, then restore through Settings. Transactions, balances and accounts match the backup exactly. Navigating to the list without reloading doesn't show the post-backup income (R1-19's cache refresh on restore).
+  - No uncaught page errors during the run.
+- [x] Deleted: `TransactionDialog`, `TransactionItemDialog`, `TransactionRefundDialog`, `transaction-forms/` (Expense, Income, Transfer, Credit payment forms). Also gone because only they used them:
+  - `useUpdateTransaction` and `updateTransaction`;
+  - the `@mui/lab` dependency;
+  - the list's **Add (classic)** button and Edit action;
+  - the draft page's **Edit in classic form**.
+  - Account setup still uses `useAddTransaction` / `useProcessTransaction` for the starting balance.
+  - Modules that were already unused before this task (three dashboard cards, `ButtonProps`) are left alone.
+
+Tests:
+- Draft page: "deletes a draft from its page after asking, and goes back to the list" (DELETE sent, cached as not found), "stays on the draft and says why when the delete fails".
+- List: "offers delete on drafts only, and no classic edit", "deletes a draft after asking, takes it off the list and says so", "keeps the draft and says why when the delete fails", "sends nothing when the user keeps the draft", "names a draft deleted on its own page", "refunds a processed expense in the workspace", "says why processing from the list failed", "shows which draft is processing and blocks the other process buttons until it finishes" (the first request is held open while two more clicks are tried).
+- The R1-17 stale-draft test now changes the draft as another tab would, then refetches.
+
+Verification (2026-12-07):
+- 211 client tests pass, three full runs in a row. Lint (0 errors; 61 warnings, 8 fewer with the deleted files), typecheck, format and build pass.
+- Two heavy suites get a 20 s test timeout, and the save suite a 5 s async-query timeout: under parallel full runs, a 3 s test and 1 s waits timed out.
+- Ten rules were broken on purpose and the tests caught each one:
+  1. a delete failure swallowed;
+  2. "Keep it" deleting anyway;
+  3. Delete offered on processed transactions;
+  4. staying on a deleted draft's page;
+  5. the list offering delete on processed rows;
+  6. the list's refund opening the wrong page;
+  7. a list process failure swallowed;
+  8. no "deleted" message on the list;
+  9. a deleted draft left in the cached list;
+  10. the delete hiding the server's reason.
+- The review fix was checked the same way, seven breaks, each caught:
+  1. other process buttons left enabled;
+  2. delete left enabled on the row being processed;
+  3. no "Processing…" on the row;
+  4. the processing draft never recorded;
+  5. the buttons staying disabled after it finishes;
+  6. no note naming the draft;
+  7. no wrapper around disabled buttons, so their tooltip never shows.
 
 ### [ ] R1-21 — Release 1 Acceptance (S)
 

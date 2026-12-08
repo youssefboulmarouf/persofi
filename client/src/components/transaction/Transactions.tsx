@@ -1,46 +1,22 @@
-import { FC, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { FC, useMemo, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import Breadcrumb from "../common/Breadcrumb";
 import { Alert, Button, Card, CardContent, Grid } from "@mui/material";
 import { Stack } from "@mui/system";
 import TableCallToActionButton from "../common/TableCallToActionButton";
 import Box from "@mui/material/Box";
-import { useDialogController } from "../common/useDialogController";
-import {
-    ModalTypeEnum,
-    TransactionItemJson,
-    TransactionJson,
-    TransactionTypeEnum,
-} from "../../model/PersofiModels";
+import { TransactionJson } from "../../model/PersofiModels";
 import { useTransactions, useProcessTransaction } from "../../hooks/useTransactions";
 import TransactionsFilter from "./TransactionsFilter";
 import { TransactionsList } from "./TransactionsList";
-import { TransactionDialog } from "./TransactionDialog";
-import { TransactionRefundDialog } from "./TransactionRefundDialog";
+import { DeleteDraftDialog } from "./workspace/DeleteDraftDialog";
+import { DeletedState } from "./workspace/workspaceSave";
 import { getFirstDayOfCurrentMonth } from "../common/Utilities";
 import { TransactionFilters, filterTransactions } from "./transactionFilters";
 import { useAccounts } from "../../hooks/useAccounts";
 import { useProducts } from "../../hooks/useProducts";
 
 const bCrumb = [{ to: "/", title: "Home" }, { title: "Transactions" }];
-
-const emptyTransaction: TransactionJson = {
-    id: 0,
-    date: new Date(),
-    type: TransactionTypeEnum.EXPENSE,
-    notes: "",
-    processed: false,
-    items: [],
-    payAccountId: null,
-    counterpartyAccountId: null,
-    storeId: null,
-    personId: null,
-    refundOfId: null,
-    subtotal: 0,
-    taxTotal: 0,
-    grandTotal: 0,
-    amount: 0,
-};
 
 export const Transactions: FC = () => {
     const navigate = useNavigate();
@@ -51,8 +27,15 @@ export const Transactions: FC = () => {
         startDate: getFirstDayOfCurrentMonth(),
         endDate: null,
     });
-    const transactionDialog = useDialogController<TransactionJson>(emptyTransaction);
-    const refundTransactionDialog = useDialogController<TransactionJson>(emptyTransaction);
+    const [deleting, setDeleting] = useState<TransactionJson | null>(null);
+    // A draft deleted on its own page (or here) is named above the list.
+    const location = useLocation();
+    const deletedId = (location.state as DeletedState | null)?.deleted ?? null;
+    const [processFailure, setProcessFailure] = useState<string | null>(null);
+    // Shown on its row; every process button is disabled until it finishes. The ref also stops a
+    // second click landing before React re-renders the disabled buttons.
+    const [processingId, setProcessingId] = useState<number | null>(null);
+    const processing = useRef(false);
 
     const { data: transactionsData, isLoading: isTransactionsLoading } = useTransactions();
     const transactions = transactionsData || [];
@@ -71,7 +54,20 @@ export const Transactions: FC = () => {
     );
 
     const processTransaction = async (tx: TransactionJson) => {
-        await processTx(tx);
+        // One at a time: the buttons are disabled and the note above the list says which one runs.
+        if (processing.current) return;
+        processing.current = true;
+        setProcessingId(tx.id);
+        setProcessFailure(null);
+        try {
+            await processTx(tx);
+        } catch (error) {
+            const reason = error instanceof Error ? error.message : String(error);
+            setProcessFailure(`Transaction #${tx.id} was not processed: ${reason}`);
+        } finally {
+            processing.current = false;
+            setProcessingId(null);
+        }
     };
 
     return (
@@ -90,18 +86,6 @@ export const Transactions: FC = () => {
                         >
                             <TransactionsFilter filters={filters} setFilters={setFilters} />
                             <Stack direction="row" spacing={1} alignItems="center">
-                                {/* The classic dialog stays reachable until R1-20. */}
-                                <Button
-                                    variant="outlined"
-                                    onClick={() =>
-                                        transactionDialog.openDialog(
-                                            ModalTypeEnum.ADD,
-                                            emptyTransaction,
-                                        )
-                                    }
-                                >
-                                    Add (classic)
-                                </Button>
                                 <TableCallToActionButton
                                     fullwidth={false}
                                     callToActionText="New Transaction"
@@ -109,6 +93,27 @@ export const Transactions: FC = () => {
                                 />
                             </Stack>
                         </Stack>
+                        {deletedId !== null && (
+                            <Alert severity="success" sx={{ mt: 2 }} aria-label="Deleted">
+                                Draft #{deletedId} deleted.
+                            </Alert>
+                        )}
+                        {processingId !== null && (
+                            <Alert severity="info" sx={{ mt: 2 }} aria-label="Processing">
+                                Processing transaction #{processingId}… Other drafts can be
+                                processed when it finishes.
+                            </Alert>
+                        )}
+                        {processFailure && (
+                            <Alert
+                                severity="error"
+                                sx={{ mt: 2 }}
+                                aria-label="Process failed"
+                                onClose={() => setProcessFailure(null)}
+                            >
+                                {processFailure}
+                            </Alert>
+                        )}
                         {hiddenDrafts > 0 && filters.status !== "processed" && (
                             <Alert
                                 severity="info"
@@ -139,29 +144,24 @@ export const Transactions: FC = () => {
                                 transactions={filteredTransactions}
                                 products={products}
                                 accounts={accounts}
-                                openTransactionDialogWithType={transactionDialog.openDialog}
-                                openRefundTransactionDialog={refundTransactionDialog.openDialog}
+                                onDelete={setDeleting}
                                 isLoading={isTransactionsLoading}
                                 processTransaction={processTransaction}
+                                processingId={processingId}
                             />
                         </Box>
                     </CardContent>
                 </Card>
             </Grid>
 
-            <TransactionDialog
-                selectedTransaction={transactionDialog.data}
-                dialogType={transactionDialog.type}
-                openDialog={transactionDialog.open}
-                closeDialog={transactionDialog.closeDialog}
-            />
-
-            <TransactionRefundDialog
-                transactionToRefund={refundTransactionDialog.data}
-                openDialog={refundTransactionDialog.open}
-                closeDialog={refundTransactionDialog.closeDialog}
-                accounts={accounts}
-                products={products}
+            <DeleteDraftDialog
+                draft={deleting}
+                onClose={() => setDeleting(null)}
+                onDeleted={(draft) => {
+                    setDeleting(null);
+                    const state: DeletedState = { deleted: draft.id };
+                    navigate("/transactions", { replace: true, state });
+                }}
             />
         </>
     );

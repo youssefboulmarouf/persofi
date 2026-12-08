@@ -42,25 +42,6 @@ export const createTransaction = async (
     return res.json();
 };
 
-/** Updates a draft; answers with the stored transaction. */
-export const updateTransaction = async (
-    transactionJson: TransactionJson,
-): Promise<TransactionJson> => {
-    const res = await fetch(
-        `${process.env.REACT_APP_API_BASE_URL}/api/transactions/${transactionJson.id}`,
-        {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(transactionJson),
-        },
-    );
-    if (!res.ok) {
-        console.log(res);
-        throw await apiError(res, "Failed to update transaction");
-    }
-    return res.json();
-};
-
 export const deleteTransaction = async (transactionJson: TransactionJson): Promise<void> => {
     const res = await fetch(
         `${process.env.REACT_APP_API_BASE_URL}/api/transactions/${transactionJson.id}`,
@@ -69,8 +50,8 @@ export const deleteTransaction = async (transactionJson: TransactionJson): Promi
         },
     );
     if (!res.ok) {
-        console.log(res);
-        throw new Error("Failed to delete transaction");
+        // e.g. 409 TRANSACTION_PROCESSED: say why, not just that it failed.
+        throw await apiError(res, "Failed to delete transaction");
     }
 };
 

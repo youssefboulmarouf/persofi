@@ -12,14 +12,12 @@ import {
 } from "@mui/material";
 import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
 import KeyboardArrowUpIcon from "@mui/icons-material/KeyboardArrowUp";
-import EditButton from "../common/buttons/EditButton";
 import DeleteButton from "../common/buttons/DeleteButton";
 import { usePaginationController } from "../common/usePaginationController";
 import Pagination from "../common/Pagination";
 import LoadingComponent from "../common/LoadingComponent";
 import {
     AccountJson,
-    ModalTypeEnum,
     ProductJson,
     TransactionItemJson,
     TransactionJson,
@@ -35,9 +33,11 @@ interface TransactionsListProps {
     transactions: TransactionJson[];
     products: ProductJson[];
     accounts: AccountJson[];
-    openTransactionDialogWithType: (type: ModalTypeEnum, transaction: TransactionJson) => void;
-    openRefundTransactionDialog: (type: ModalTypeEnum, transaction: TransactionJson) => void;
+    /** Asks before deleting a draft. */
+    onDelete: (tx: TransactionJson) => void;
     processTransaction: (tx: TransactionJson) => void;
+    /** The draft being processed; while set, no other process can start. */
+    processingId: number | null;
     isLoading: boolean;
 }
 
@@ -45,9 +45,9 @@ export const TransactionsList: React.FC<TransactionsListProps> = ({
     transactions,
     products,
     accounts,
-    openTransactionDialogWithType,
-    openRefundTransactionDialog,
+    onDelete,
     processTransaction,
+    processingId,
     isLoading,
 }) => {
     const navigate = useNavigate();
@@ -68,12 +68,6 @@ export const TransactionsList: React.FC<TransactionsListProps> = ({
         const product = products.find((pr) => pr.id === variant.productId);
         if (!product) return "—";
         return `${product.name} (${variant.unitSize} ${variant.unitType})`;
-    };
-
-    const onSync = (tx: TransactionJson) => {
-        // As requested: just console.log for now
-        processTransaction(tx);
-        console.log("Process (sync) transaction (NOT SUPPORTED YET):", tx.id);
     };
 
     return (
@@ -175,8 +169,20 @@ export const TransactionsList: React.FC<TransactionsListProps> = ({
                                 <Chip
                                     size="small"
                                     variant="outlined"
-                                    label={tx.processed ? "Processed" : "Draft"}
-                                    color={tx.processed ? "success" : "warning"}
+                                    label={
+                                        tx.processed
+                                            ? "Processed"
+                                            : tx.id === processingId
+                                              ? "Processing…"
+                                              : "Draft"
+                                    }
+                                    color={
+                                        tx.processed
+                                            ? "success"
+                                            : tx.id === processingId
+                                              ? "info"
+                                              : "warning"
+                                    }
                                 />
                             </TableCell>
 
@@ -195,7 +201,9 @@ export const TransactionsList: React.FC<TransactionsListProps> = ({
                                         tooltipText={"Refund Transaction"}
                                         disable={!tx.processed}
                                         openDialogWithType={() =>
-                                            openRefundTransactionDialog(ModalTypeEnum.ADD, tx)
+                                            navigate(
+                                                `/transactions/new?type=${TransactionTypeEnum.REFUND}&refundOf=${tx.id}`,
+                                            )
                                         }
                                     />
                                 ) : (
@@ -204,25 +212,32 @@ export const TransactionsList: React.FC<TransactionsListProps> = ({
 
                                 {!tx.processed ? (
                                     <ProcessTransactionButton
-                                        tooltipText={"Process transaction"}
-                                        openDialogWithType={() => onSync(tx)}
+                                        tooltipText={
+                                            processingId === null
+                                                ? "Process transaction"
+                                                : processingId === tx.id
+                                                  ? "Processing this transaction…"
+                                                  : `Wait: transaction #${processingId} is processing`
+                                        }
+                                        disable={processingId !== null}
+                                        openDialogWithType={() => processTransaction(tx)}
                                     />
                                 ) : (
                                     ""
                                 )}
 
-                                <EditButton
-                                    tooltipText={"Edit Transaction"}
-                                    openDialogWithType={() =>
-                                        openTransactionDialogWithType(ModalTypeEnum.UPDATE, tx)
-                                    }
-                                />
-                                <DeleteButton
-                                    tooltipText={"Delete Transaction"}
-                                    openDialogWithType={() =>
-                                        openTransactionDialogWithType(ModalTypeEnum.DELETE, tx)
-                                    }
-                                />
+                                {/* Only drafts can be deleted; a processed one is permanent. */}
+                                {!tx.processed && (
+                                    <DeleteButton
+                                        tooltipText={
+                                            processingId === tx.id
+                                                ? "Processing this transaction…"
+                                                : "Delete draft"
+                                        }
+                                        disable={processingId === tx.id}
+                                        openDialogWithType={() => onDelete(tx)}
+                                    />
+                                )}
                             </TableCell>
                         </TableRow>
 

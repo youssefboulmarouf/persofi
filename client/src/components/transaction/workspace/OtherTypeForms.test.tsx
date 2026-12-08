@@ -14,6 +14,9 @@ import {
     TransactionTypeEnum,
 } from "../../../model/PersofiModels";
 
+// Full MUI forms: a few take over 3 s alone, and more under a parallel full run.
+jest.setTimeout(20000);
+
 const account = (id: number, name: string, accountType: AccountTypeEnum, active = true) => ({
     id,
     name,

@@ -10,6 +10,9 @@ import {
     TransactionTypeEnum,
 } from "../../../model/PersofiModels";
 
+// Full MUI forms: a few take over 3 s alone, and more under a parallel full run.
+jest.setTimeout(20000);
+
 const accounts = [
     {
         id: 1,
@@ -236,8 +239,9 @@ describe("/transactions/:id", () => {
         expect(item.getByRole("textbox", { name: "Unit price" })).toHaveValue("4.50");
         expect(item.getByRole("textbox", { name: "Line total" })).toHaveValue("9.00");
 
-        expect(screen.getByRole("button", { name: "Edit in classic form" })).toBeInTheDocument();
-        // Neither the workspace refund (a link) nor the classic one (a button).
+        expect(screen.getByRole("button", { name: "Delete draft" })).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: /classic/ })).not.toBeInTheDocument();
+        // A draft can't be refunded.
         expect(screen.queryByRole("link", { name: /Refund/ })).not.toBeInTheDocument();
         expect(screen.queryByRole("button", { name: /Refund/ })).not.toBeInTheDocument();
         // A stored transaction's type is fixed here; the new-entry selectors don't appear.
@@ -255,9 +259,9 @@ describe("/transactions/:id", () => {
         renderAt("/transactions/5");
 
         expect(await screen.findByText("Processed · read-only")).toBeInTheDocument();
-        expect(
-            screen.queryByRole("button", { name: "Edit in classic form" }),
-        ).not.toBeInTheDocument();
+        // Processed transactions are permanent: no delete, no edit.
+        expect(screen.queryByRole("button", { name: "Delete draft" })).not.toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: /classic/ })).not.toBeInTheDocument();
         // Save & Process replaced the classic one-click refund (R1-17).
         expect(screen.getByRole("link", { name: "Refund" })).toBeInTheDocument();
         expect(screen.queryByRole("button", { name: /Refund now/ })).not.toBeInTheDocument();
@@ -304,7 +308,7 @@ describe("/transactions/:id", () => {
         expect(await screen.findByText("Processed · read-only")).toBeInTheDocument();
         expect(screen.getByText("1200.00")).toBeInTheDocument();
         expect(await screen.findByText("Chequing")).toBeInTheDocument();
-        // Neither the workspace refund (a link) nor the classic one (a button).
+        // Only expenses can be refunded: no refund link or button.
         expect(screen.queryByRole("link", { name: /Refund/ })).not.toBeInTheDocument();
         expect(screen.queryByRole("button", { name: /Refund/ })).not.toBeInTheDocument();
     });
@@ -359,9 +363,9 @@ describe("entry points from the list", () => {
                         transactions={[transaction({ id: 42 })]}
                         products={[]}
                         accounts={accounts}
-                        openTransactionDialogWithType={jest.fn()}
-                        openRefundTransactionDialog={jest.fn()}
+                        onDelete={jest.fn()}
                         processTransaction={jest.fn()}
+                        processingId={null}
                         isLoading={false}
                     />
                     <Location />

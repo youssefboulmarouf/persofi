@@ -3,7 +3,6 @@ import {
     fetchTransactions,
     fetchTransaction,
     createTransaction,
-    updateTransaction,
     deleteTransaction,
     processTransaction,
     fetchRefundableAmount,
@@ -43,14 +42,6 @@ export const useAddTransaction = () => {
     const queryClient = useQueryClient();
     return useMutation({
         mutationFn: createTransaction,
-        onSuccess: (saved) => rememberSaved(queryClient, saved, false),
-    });
-};
-
-export const useUpdateTransaction = () => {
-    const queryClient = useQueryClient();
-    return useMutation({
-        mutationFn: updateTransaction,
         onSuccess: (saved) => rememberSaved(queryClient, saved, false),
     });
 };

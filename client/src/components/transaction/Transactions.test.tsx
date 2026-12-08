@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -44,6 +44,10 @@ const defaultList = [
 let list: TransactionJson[];
 /** Every request, as "METHOD path". */
 let requests: string[];
+/** How the server answers a write; null for the default success. */
+let writeFailure: { status: number; body: unknown } | null;
+/** When set, a process request waits for it before answering. */
+let processGate: Promise<void> | null;
 
 const json = (body: unknown) =>
     new Response(JSON.stringify(body), {
@@ -54,11 +58,22 @@ const json = (body: unknown) =>
 beforeEach(() => {
     list = defaultList;
     requests = [];
+    writeFailure = null;
+    processGate = null;
     jest.spyOn(global, "fetch").mockImplementation(async (input, init) => {
         const path = String(input).replace(/^.*?\/api\//, "/api/");
-        requests.push(`${init?.method ?? "GET"} ${path}`);
+        const method = init?.method ?? "GET";
+        requests.push(`${method} ${path}`);
+        if (method !== "GET" && writeFailure) {
+            return new Response(JSON.stringify(writeFailure.body), {
+                status: writeFailure.status,
+                headers: { "Content-Type": "application/json" },
+            });
+        }
+        if (method === "DELETE") return new Response(null, { status: 204 });
         const processing = /^\/api\/transactions\/(\d+)\/process$/.exec(path);
         if (processing) {
+            if (processGate) await processGate;
             const found = list.find((t) => t.id === Number(processing[1]))!;
             return json({ ...found, processed: true });
         }
@@ -67,13 +82,16 @@ beforeEach(() => {
 });
 afterEach(() => jest.restoreAllMocks());
 
-const Location = () => <div data-testid="location">{useLocation().pathname}</div>;
+const Location = () => {
+    const { pathname, search } = useLocation();
+    return <div data-testid="location">{pathname + search}</div>;
+};
 
-function renderList() {
+function renderList(entry: string | { pathname: string; state: unknown } = "/transactions") {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
         <QueryClientProvider client={client}>
-            <MemoryRouter initialEntries={["/transactions"]}>
+            <MemoryRouter initialEntries={[entry]}>
                 <Routes>
                     <Route path="/transactions" element={<Transactions />} />
                     <Route path="/transactions/:id" element={<p>Workspace</p>} />
@@ -169,7 +187,10 @@ describe("transactions list (R1-18)", () => {
             ).toBeInTheDocument();
             expect(location()).toHaveTextContent(/^\/transactions$/);
 
-            userEvent.click(within(rowOf(9)).getByRole("button", { name: "edit" }));
+            userEvent.click(within(rowOf(9)).getByRole("button", { name: "delete" }));
+            expect(
+                await screen.findByRole("dialog", { name: "Delete draft #9?" }),
+            ).toBeInTheDocument();
             expect(location()).toHaveTextContent(/^\/transactions$/);
         },
         SLOW,
@@ -215,6 +236,194 @@ describe("transactions list (R1-18)", () => {
                 expect(within(rowOf(9)).getByText("Processed")).toBeInTheDocument(),
             );
             expect(requests).toEqual(["POST /api/transactions/9/process"]);
+        },
+        SLOW,
+    );
+});
+
+describe("list actions without the classic dialogs (R1-20)", () => {
+    const deleteDialog = (id: number) =>
+        screen.findByRole("dialog", { name: `Delete draft #${id}?` });
+
+    it(
+        "offers delete on drafts only, and no classic edit",
+        async () => {
+            renderList();
+            await screen.findByRole("button", { name: "Open transaction 9" });
+            expect(within(rowOf(9)).getByRole("button", { name: "delete" })).toBeInTheDocument();
+            expect(
+                within(rowOf(7)).queryByRole("button", { name: "delete" }),
+            ).not.toBeInTheDocument();
+            expect(screen.queryByRole("button", { name: "edit" })).not.toBeInTheDocument();
+            expect(screen.queryByRole("button", { name: /classic/ })).not.toBeInTheDocument();
+        },
+        SLOW,
+    );
+
+    it(
+        "deletes a draft after asking, takes it off the list and says so",
+        async () => {
+            renderList();
+            await screen.findByRole("button", { name: "Open transaction 9" });
+            userEvent.click(within(rowOf(9)).getByRole("button", { name: "delete" }));
+            const dialog = await deleteDialog(9);
+            userEvent.click(within(dialog).getByRole("button", { name: "Delete draft" }));
+
+            expect(await screen.findByRole("alert", { name: "Deleted" })).toHaveTextContent(
+                "Draft #9 deleted.",
+            );
+            expect(requests).toContain("DELETE /api/transactions/9");
+            await waitFor(() => expect(shownIds()).toEqual([7, 4]));
+            expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+        },
+        SLOW,
+    );
+
+    it(
+        "keeps the draft and says why when the delete fails",
+        async () => {
+            writeFailure = {
+                status: 409,
+                body: {
+                    code: "TRANSACTION_PROCESSED",
+                    message: "Transaction is processed. Cannot be deleted.",
+                },
+            };
+            renderList();
+            await screen.findByRole("button", { name: "Open transaction 9" });
+            userEvent.click(within(rowOf(9)).getByRole("button", { name: "delete" }));
+            const dialog = await deleteDialog(9);
+            userEvent.click(within(dialog).getByRole("button", { name: "Delete draft" }));
+
+            expect(
+                await within(dialog).findByRole("alert", { name: "Delete failed" }),
+            ).toHaveTextContent("Transaction is processed. Cannot be deleted.");
+            // The dialog stays open with the reason; closing it shows the draft still listed.
+            userEvent.click(within(dialog).getByRole("button", { name: "Keep it" }));
+            await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+            expect(shownIds()).toEqual([7, 9, 4]);
+            expect(screen.queryByRole("alert", { name: "Deleted" })).not.toBeInTheDocument();
+        },
+        SLOW,
+    );
+
+    it(
+        "sends nothing when the user keeps the draft",
+        async () => {
+            renderList();
+            await screen.findByRole("button", { name: "Open transaction 9" });
+            userEvent.click(within(rowOf(9)).getByRole("button", { name: "delete" }));
+            userEvent.click(within(await deleteDialog(9)).getByRole("button", { name: "Keep it" }));
+            await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+            expect(requests.filter((r) => r.startsWith("DELETE"))).toEqual([]);
+            expect(shownIds()).toEqual([7, 9, 4]);
+        },
+        SLOW,
+    );
+
+    it(
+        "names a draft deleted on its own page",
+        async () => {
+            renderList({ pathname: "/transactions", state: { deleted: 12 } });
+            expect(await screen.findByRole("alert", { name: "Deleted" })).toHaveTextContent(
+                "Draft #12 deleted.",
+            );
+        },
+        SLOW,
+    );
+
+    it(
+        "refunds a processed expense in the workspace",
+        async () => {
+            renderList();
+            await screen.findByRole("button", { name: "Open transaction 7" });
+            userEvent.click(within(rowOf(7)).getByRole("button", { name: "refund" }));
+            expect(location()).toHaveTextContent("/transactions/new?type=Refund&refundOf=7");
+        },
+        SLOW,
+    );
+
+    it(
+        "says why processing from the list failed",
+        async () => {
+            writeFailure = {
+                status: 409,
+                body: {
+                    code: "BACKDATED_TRANSACTION",
+                    message: "The date is before the latest balance.",
+                },
+            };
+            renderList();
+            await screen.findByRole("button", { name: "Open transaction 9" });
+            userEvent.click(within(rowOf(9)).getByRole("button", { name: "process" }));
+            expect(await screen.findByRole("alert", { name: "Process failed" })).toHaveTextContent(
+                "Transaction #9 was not processed: The date is before the latest balance.",
+            );
+            expect(within(rowOf(9)).getByText("Draft")).toBeInTheDocument();
+        },
+        SLOW,
+    );
+
+    it(
+        "shows which draft is processing and blocks the other process buttons until it finishes",
+        async () => {
+            list = [...defaultList, tx(11, `${NEXT}-03-11`)];
+            const warn = jest.spyOn(console, "warn");
+            let release!: () => void;
+            processGate = new Promise((resolve) => (release = resolve));
+            renderList();
+            await screen.findByRole("button", { name: "Open transaction 11" });
+            requests = [];
+
+            userEvent.click(within(rowOf(9)).getByRole("button", { name: "process" }));
+            await waitFor(() =>
+                expect(within(rowOf(9)).getByText("Processing…")).toBeInTheDocument(),
+            );
+            await waitFor(() => expect(requests).toEqual(["POST /api/transactions/9/process"]));
+            expect(screen.getByRole("alert", { name: "Processing" })).toHaveTextContent(
+                "Processing transaction #9… Other drafts can be processed when it finishes.",
+            );
+            // Both process buttons are disabled; clicking the other draft's sends nothing.
+            const other = within(rowOf(11)).getByRole("button", { name: "process" });
+            expect(other).toBeDisabled();
+            expect(within(rowOf(9)).getByRole("button", { name: "process" })).toBeDisabled();
+            expect(within(rowOf(9)).getByRole("button", { name: "delete" })).toBeDisabled();
+            fireEvent.click(other);
+            fireEvent.click(within(rowOf(9)).getByRole("button", { name: "process" }));
+            expect(requests).toEqual(["POST /api/transactions/9/process"]);
+            expect(within(rowOf(11)).getByText("Draft")).toBeInTheDocument();
+            // The disabled button still says why on hover. Like a browser, userEvent sends a
+            // disabled button no pointer events, so the pointer lands on what wraps it.
+            // MUI labels the wrapper with the tooltip's text.
+            const wrapper = within(rowOf(11)).getByLabelText("Wait: transaction #9 is processing");
+            expect(wrapper).toContainElement(other);
+            userEvent.hover(wrapper);
+            // (Row 9's own tooltip may still be open from the click.)
+            expect(await screen.findByText("Wait: transaction #9 is processing")).toBeVisible();
+            userEvent.unhover(wrapper);
+            // MUI warns when a disabled button is a tooltip's direct child.
+            expect(
+                warn.mock.calls.filter((call) => String(call[0]).includes("disabled `button`")),
+            ).toEqual([]);
+
+            // When it finishes, the other draft can be processed.
+            release();
+            await waitFor(() =>
+                expect(within(rowOf(9)).getByText("Processed")).toBeInTheDocument(),
+            );
+            expect(screen.queryByRole("alert", { name: "Processing" })).not.toBeInTheDocument();
+            await waitFor(() =>
+                expect(within(rowOf(11)).getByRole("button", { name: "process" })).toBeEnabled(),
+            );
+            processGate = null;
+            userEvent.click(within(rowOf(11)).getByRole("button", { name: "process" }));
+            await waitFor(() =>
+                expect(within(rowOf(11)).getByText("Processed")).toBeInTheDocument(),
+            );
+            expect(requests).toEqual([
+                "POST /api/transactions/9/process",
+                "POST /api/transactions/11/process",
+            ]);
         },
         SLOW,
     );

@@ -40,9 +40,10 @@ const IconActionButton: React.FC<IconActionButtonProps> = ({
         </IconButton>
     );
 
+    // A disabled button fires no events, so the tooltip listens on a wrapper and still says why.
     return tooltip ? (
         <Tooltip title={tooltip} arrow>
-            {button}
+            {disabled ? <span style={{ display: "inline-flex" }}>{button}</span> : button}
         </Tooltip>
     ) : (
         button

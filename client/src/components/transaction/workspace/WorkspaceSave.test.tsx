@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -9,6 +9,10 @@ import {
     TransactionJson,
     TransactionTypeEnum,
 } from "../../../model/PersofiModels";
+
+// Full workspace pages: under a parallel full run, a remount or navigation can take over the
+// default 1 s that findBy/waitFor allow.
+configure({ asyncUtilTimeout: 5000 });
 
 // R1-17: Save Draft and Save & Process over the workspace's real routes, against a fake server.
 
@@ -74,6 +78,10 @@ const json = (status: number, body: unknown) =>
     new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
 const storeIt = (write: Write, status = 201) => {
+    if (write.method === "DELETE") {
+        delete stored[Number(write.path.split("/").pop())];
+        return new Response(null, { status: 204 });
+    }
     const id = write.body.id > 0 ? write.body.id : nextId++;
     const saved = { ...write.body, id, processed: write.path.endsWith("/process") };
     stored[id] = saved;
@@ -93,8 +101,10 @@ beforeEach(() => {
             const write: Write = {
                 method,
                 path,
-                body: JSON.parse(String(init!.body)),
-                key: (init!.headers as Record<string, string>)["Idempotency-Key"] ?? null,
+                body: init!.body ? JSON.parse(String(init!.body)) : null,
+                key:
+                    (init!.headers as Record<string, string> | undefined)?.["Idempotency-Key"] ??
+                    null,
             };
             writes.push(write);
             return reply(write);
@@ -439,7 +449,7 @@ describe("editing drafts in the workspace", () => {
     );
 
     it(
-        "starts the form over when the draft changes underneath it, so a classic edit isn't saved back stale",
+        "starts the form over when the draft changes underneath it, so a change made elsewhere isn't saved back stale",
         async () => {
             stored[6] = tx({
                 id: 6,
@@ -457,17 +467,15 @@ describe("editing drafts in the workspace", () => {
                 });
             expect(await amount()).toHaveValue("1500.00");
 
-            // Change the amount in the classic editor, which saves and refetches the draft.
-            fireEvent.click(button("Edit in classic form"));
-            const dialog = await screen.findByRole("dialog");
-            const classicAmount = within(dialog).getByPlaceholderText(/Enter received amount/);
-            await waitFor(() => expect(classicAmount).toHaveValue(1500));
-            fireEvent.change(classicAmount, { target: { value: "1750" } });
-            fireEvent.click(within(dialog).getByRole("button", { name: /Transaction$/ }));
-            await waitFor(() => expect(stored[6].amount).toBe(1750));
+            // The draft is changed elsewhere (another tab), and this page refetches it.
+            stored[6] = { ...stored[6], amount: 1750 };
+            await act(() => queryClient.invalidateQueries({ queryKey: ["transactions", 6] }));
 
             // The workspace shows the stored amount, and saves that, not the old one.
-            await waitFor(async () => expect(await amount()).toHaveValue("1750.00"));
+            // One query per try: the form is replaced (remounted) while this waits.
+            await waitFor(() =>
+                expect(screen.getByRole("textbox", { name: /^Amount/ })).toHaveValue("1750.00"),
+            );
             fireEvent.click(button("Save Draft"));
             await waitFor(() => expect(writes.filter((w) => w.key !== null)).toHaveLength(1));
             expect(writes.find((w) => w.key !== null)!.body.amount).toBe(1750);
@@ -614,6 +622,56 @@ describe("caching (R1-19)", () => {
             }
             const draft = queryClient.getQueryCache().find({ queryKey: ["transactions", 5] })!;
             expect(draft.isStale()).toBe(false);
+        },
+        SLOW,
+    );
+});
+
+describe("deleting a draft (R1-20)", () => {
+    it(
+        "deletes a draft from its page after asking, and goes back to the list",
+        async () => {
+            stored[5] = tx({ id: 5 });
+            renderAt("/transactions/5");
+            await screen.findByRole("form", { name: "Quick expense" });
+
+            fireEvent.click(button("Delete draft"));
+            const dialog = await screen.findByRole("dialog", { name: "Delete draft #5?" });
+            expect(dialog).toHaveTextContent("A draft changes no balance");
+            fireEvent.click(within(dialog).getByRole("button", { name: "Delete draft" }));
+
+            await waitFor(() => expect(writes.map((w) => w.method)).toContain("DELETE"));
+            await waitFor(() => expect(location()).toHaveTextContent(/^\/transactions$/));
+            expect(writes.map((w) => `${w.method} ${w.path}`)).toEqual([
+                "DELETE /api/transactions/5",
+            ]);
+            // The cache knows it's gone: opening it again says "not found" without asking.
+            expect(queryClient.getQueryData(["transactions", 5])).toBeNull();
+        },
+        SLOW,
+    );
+
+    it(
+        "stays on the draft and says why when the delete fails",
+        async () => {
+            stored[5] = tx({ id: 5 });
+            reply = () =>
+                json(409, {
+                    code: "TRANSACTION_PROCESSED",
+                    message: "Transaction is processed. Cannot be deleted.",
+                });
+            renderAt("/transactions/5");
+            await screen.findByRole("form", { name: "Quick expense" });
+
+            fireEvent.click(button("Delete draft"));
+            const dialog = await screen.findByRole("dialog", { name: "Delete draft #5?" });
+            fireEvent.click(within(dialog).getByRole("button", { name: "Delete draft" }));
+
+            expect(
+                await within(dialog).findByRole("alert", { name: "Delete failed" }),
+            ).toHaveTextContent("Transaction is processed. Cannot be deleted.");
+            expect(location()).toHaveTextContent("/transactions/5");
+            expect(stored[5]).toBeDefined();
         },
         SLOW,
     );

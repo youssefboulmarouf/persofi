@@ -26,6 +26,11 @@ export interface SavedState {
     saved: SaveMode;
 }
 
+/** Shown on the transactions list after a draft is deleted. */
+export interface DeletedState {
+    deleted: number;
+}
+
 /**
  * Save logic shared by the workspace forms.
  * - One save at a time: a ref set synchronously, so submits in the same tick can't race.
