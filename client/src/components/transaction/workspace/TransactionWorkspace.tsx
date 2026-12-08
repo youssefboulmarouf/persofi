@@ -18,10 +18,7 @@ import { ModalTypeEnum, TransactionJson, TransactionTypeEnum } from "../../../mo
 import { SaveMode } from "../../../api/TransactionsApi";
 import { SavedState } from "./workspaceSave";
 import { useTransaction } from "../../../hooks/useTransactions";
-import { useAccounts } from "../../../hooks/useAccounts";
-import { useStores } from "../../../hooks/useStores";
-import { usePersons } from "../../../hooks/usePersons";
-import { useProducts } from "../../../hooks/useProducts";
+import { WorkspaceReferencesProvider, useWorkspaceReferences } from "./workspaceReferences";
 import { TransactionDialog } from "../TransactionDialog";
 import { EntryModeSelector } from "./EntryModeSelector";
 import { TransactionTypeSelector } from "./TransactionTypeSelector";
@@ -66,12 +63,13 @@ export const TransactionWorkspace: FC = () => {
         <>
             <Breadcrumb title={title} items={crumbs} />
             <Box mt={3}>
-                {isNew ? (
-                    <NewTransaction />
-                ) : id === null ? (
+                {id === null && !isNew ? (
                     <NotFound rawId={rawId} />
                 ) : (
-                    <ExistingTransaction id={id} />
+                    // Reference data is fetched here once and read by every form and view below.
+                    <WorkspaceReferencesProvider>
+                        {id === null ? <NewTransaction /> : <ExistingTransaction id={id} />}
+                    </WorkspaceReferencesProvider>
                 )}
             </Box>
         </>
@@ -165,10 +163,11 @@ const SAVED_MESSAGES: Record<SaveMode, string> = {
 
 const ExistingTransaction: FC<{ id: number }> = ({ id }) => {
     const { data: transaction, isLoading, error, refetch } = useTransaction(id);
-    const { data: accounts = [] } = useAccounts();
-    const { data: stores = [] } = useStores();
-    const { data: persons = [] } = usePersons();
-    const { data: products = [] } = useProducts();
+    const references = useWorkspaceReferences();
+    const accounts = references.accounts.data ?? [];
+    const stores = references.stores.data ?? [];
+    const persons = references.persons.data ?? [];
+    const products = references.products.data ?? [];
     const [classicOpen, setClassicOpen] = useState(false);
     const saved = (useLocation().state as SavedState | null)?.saved;
 
@@ -266,7 +265,8 @@ const ExistingTransaction: FC<{ id: number }> = ({ id }) => {
             <Grid size={12}>
                 <BackLink />
             </Grid>
-            {!processed && (
+            {/* Mounted only while open: closed, it would keep its own subscriptions running. */}
+            {!processed && classicOpen && (
                 <TransactionDialog
                     selectedTransaction={transaction}
                     dialogType={ModalTypeEnum.UPDATE}

@@ -19,11 +19,13 @@ import DownloadIcon from "@mui/icons-material/Download";
 import UploadFileIcon from "@mui/icons-material/UploadFile";
 import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 import Breadcrumb from "../common/Breadcrumb";
+import { useQueryClient } from "@tanstack/react-query";
 import { downloadBackup, restoreBackup } from "../../hooks/useBackup";
 
 const bCrumb = [{ to: "/", title: "Home" }, { title: "Settings" }];
 
 export const Settings: FC = () => {
+    const queryClient = useQueryClient();
     const fileInputRef = useRef<HTMLInputElement>(null);
     const [selectedFile, setSelectedFile] = useState<File | null>(null);
     const [confirmOpen, setConfirmOpen] = useState(false);
@@ -74,7 +76,10 @@ export const Settings: FC = () => {
             await restoreBackup(selectedFile);
             setSelectedFile(null);
             if (fileInputRef.current) fileInputRef.current.value = "";
-            showSnackbar("Database restored successfully! Please refresh the page.", "success");
+            // Every cached list is from before the restore; refetch it all (R1-19 keeps reference
+            // data fresh for minutes, so it wouldn't refetch by itself).
+            await queryClient.invalidateQueries();
+            showSnackbar("Database restored. The app now shows the restored data.", "success");
         } catch (e: any) {
             showSnackbar(`Restore failed: ${e.message}`, "error");
         } finally {

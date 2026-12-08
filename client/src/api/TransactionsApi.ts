@@ -42,7 +42,10 @@ export const createTransaction = async (
     return res.json();
 };
 
-export const updateTransaction = async (transactionJson: TransactionJson): Promise<void> => {
+/** Updates a draft; answers with the stored transaction. */
+export const updateTransaction = async (
+    transactionJson: TransactionJson,
+): Promise<TransactionJson> => {
     const res = await fetch(
         `${process.env.REACT_APP_API_BASE_URL}/api/transactions/${transactionJson.id}`,
         {
@@ -55,6 +58,7 @@ export const updateTransaction = async (transactionJson: TransactionJson): Promi
         console.log(res);
         throw await apiError(res, "Failed to update transaction");
     }
+    return res.json();
 };
 
 export const deleteTransaction = async (transactionJson: TransactionJson): Promise<void> => {
@@ -70,7 +74,10 @@ export const deleteTransaction = async (transactionJson: TransactionJson): Promi
     }
 };
 
-export const processTransaction = async (transactionJson: TransactionJson): Promise<void> => {
+/** Processes a stored draft; answers with the stored, now processed, transaction. */
+export const processTransaction = async (
+    transactionJson: TransactionJson,
+): Promise<TransactionJson> => {
     const res = await fetch(
         `${process.env.REACT_APP_API_BASE_URL}/api/transactions/${transactionJson.id}/process`,
         {
@@ -81,6 +88,7 @@ export const processTransaction = async (transactionJson: TransactionJson): Prom
         console.log(res);
         throw await apiError(res, "Failed to process transaction");
     }
+    return res.json();
 };
 
 export interface RefundableAmountJson {

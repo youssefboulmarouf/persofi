@@ -1,10 +1,12 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { REFERENCE_STALE_MS } from "./staleTimes";
 import { fetchAccounts, createAccount, updateAccount, deleteAccount } from "../api/AccountsApi";
 import { AccountJson } from "../model/PersofiModels";
 
 export const useAccounts = () => {
     return useQuery({
         queryKey: ["accounts"],
+        staleTime: REFERENCE_STALE_MS,
         queryFn: fetchAccounts,
     });
 };

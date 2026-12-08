@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { WorkspaceReferencesProvider } from "./workspaceReferences";
 import { AmountEntryForm } from "./AmountEntryForm";
 import { RefundForm } from "./RefundForm";
 import { todayLocal } from "./quickExpense";
@@ -69,7 +70,12 @@ function renderAt(element: ReactElement) {
         <QueryClientProvider client={client}>
             <MemoryRouter initialEntries={["/transactions/new"]}>
                 <Routes>
-                    <Route path="/transactions/new" element={element} />
+                    <Route
+                        path="/transactions/new"
+                        element={
+                            <WorkspaceReferencesProvider>{element}</WorkspaceReferencesProvider>
+                        }
+                    />
                     <Route path="/transactions/:id" element={<p>Saved transaction page</p>} />
                 </Routes>
                 <Location />

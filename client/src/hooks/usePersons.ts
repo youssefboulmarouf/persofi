@@ -1,9 +1,11 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { REFERENCE_STALE_MS } from "./staleTimes";
 import { fetchPersons, createPerson, updatePerson, deletePerson } from "../api/PersonsApi";
 
 export const usePersons = () => {
     return useQuery({
         queryKey: ["persons"],
+        staleTime: REFERENCE_STALE_MS,
         queryFn: fetchPersons,
     });
 };

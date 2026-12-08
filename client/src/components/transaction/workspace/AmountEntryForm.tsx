@@ -10,7 +10,7 @@ import {
     Typography,
 } from "@mui/material";
 import { AccountJson, TransactionJson } from "../../../model/PersofiModels";
-import { useAccounts } from "../../../hooks/useAccounts";
+import { useWorkspaceReferences } from "./workspaceReferences";
 import { SaveMode } from "../../../api/TransactionsApi";
 import { SaveActions, SaveFailureAlert, useWorkspaceSave } from "./workspaceSave";
 import { dateOnly, moneyText } from "./drafts";
@@ -39,7 +39,7 @@ export const AmountEntryForm: FC<{ type: AmountEntryType; draft?: TransactionJso
     draft,
 }) => {
     const sides = ACCOUNT_SIDES[type];
-    const accountsQuery = useAccounts();
+    const { accounts: accountsQuery } = useWorkspaceReferences();
     const active = useMemo(
         () => byName<AccountJson>(accountsQuery.data ?? []),
         [accountsQuery.data],

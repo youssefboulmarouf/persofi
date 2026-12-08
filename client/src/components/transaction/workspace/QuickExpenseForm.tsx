@@ -20,12 +20,7 @@ import {
     StoreJson,
     TransactionJson,
 } from "../../../model/PersofiModels";
-import { useAccounts } from "../../../hooks/useAccounts";
-import { useStores } from "../../../hooks/useStores";
-import { usePersons } from "../../../hooks/usePersons";
-import { useCategories } from "../../../hooks/useCategories";
-import { useProducts } from "../../../hooks/useProducts";
-import { useBrands } from "../../../hooks/useBrands";
+import { useWorkspaceReferences } from "./workspaceReferences";
 import { ItemInputs, ItemRows, VariantOption, inputId } from "./ItemRows";
 import { ItemErrors, ItemRow, allocationOf, buildItems, rowErrors } from "./itemRows";
 import { useTransactions } from "../../../hooks/useTransactions";
@@ -54,15 +49,17 @@ import { SaveMode } from "../../../api/TransactionsApi";
  * or Save & Process, showing a server error next to the field it names (R1-17).
  */
 export const QuickExpenseForm: FC<{ draft?: TransactionJson }> = ({ draft }) => {
-    const accountsQuery = useAccounts();
-    const storesQuery = useStores();
-    const personsQuery = usePersons();
+    const {
+        accounts: accountsQuery,
+        stores: storesQuery,
+        persons: personsQuery,
+        categories: categoriesQuery,
+        products: productsQuery,
+        brands: brandsQuery,
+    } = useWorkspaceReferences();
     const { data: accountsData = [] } = accountsQuery;
     const { data: storesData = [] } = storesQuery;
     const { data: personsData = [] } = personsQuery;
-    const categoriesQuery = useCategories();
-    const productsQuery = useProducts();
-    const brandsQuery = useBrands();
     // A list that failed to load must say so; an empty picker alone looks like "no accounts".
     const failedLists = [
         { label: "accounts", query: accountsQuery },

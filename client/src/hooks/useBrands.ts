@@ -1,9 +1,11 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { REFERENCE_STALE_MS } from "./staleTimes";
 import { fetchBrands, createBrand, updateBrand, deleteBrand } from "../api/BrandsApi";
 
 export const useBrands = () => {
     return useQuery({
         queryKey: ["brands"],
+        staleTime: REFERENCE_STALE_MS,
         queryFn: fetchBrands,
     });
 };

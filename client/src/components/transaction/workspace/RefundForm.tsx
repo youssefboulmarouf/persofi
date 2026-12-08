@@ -17,10 +17,7 @@ import { useRefundableAmount, useTransaction } from "../../../hooks/useTransacti
 import { SaveMode } from "../../../api/TransactionsApi";
 import { SaveActions, SaveFailureAlert, useWorkspaceSave } from "./workspaceSave";
 import { dateOnly, moneyText } from "./drafts";
-import { useAccounts } from "../../../hooks/useAccounts";
-import { useStores } from "../../../hooks/useStores";
-import { usePersons } from "../../../hooks/usePersons";
-import { useProducts } from "../../../hooks/useProducts";
+import { useWorkspaceReferences } from "./workspaceReferences";
 import { amountsOf, formatCents, todayLocal } from "./quickExpense";
 import {
     RefundErrors,
@@ -96,10 +93,11 @@ const RefundEntry: FC<{ original: TransactionJson; draft?: TransactionJson }> = 
     draft,
 }) => {
     const refundable = useRefundableAmount(original.id, true);
-    const { data: accounts = [] } = useAccounts();
-    const { data: stores = [] } = useStores();
-    const { data: persons = [] } = usePersons();
-    const { data: products = [] } = useProducts();
+    const references = useWorkspaceReferences();
+    const accounts = references.accounts.data ?? [];
+    const stores = references.stores.data ?? [];
+    const persons = references.persons.data ?? [];
+    const products = references.products.data ?? [];
     const remainingCents = refundable.data ? toCents(refundable.data.remaining) : null;
     const backTo =
         accounts.find((a) => a.id === original.payAccountId)?.name ??

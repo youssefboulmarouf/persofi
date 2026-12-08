@@ -1,4 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { REFERENCE_STALE_MS } from "./staleTimes";
 import {
     fetchProducts,
     fetchVariants,
@@ -14,6 +15,7 @@ import { ProductJson } from "../model/PersofiModels";
 export const useProducts = () => {
     return useQuery({
         queryKey: ["products"],
+        staleTime: REFERENCE_STALE_MS,
         queryFn: async () => {
             const [products, variants] = await Promise.all([fetchProducts(), fetchVariants()]);
 

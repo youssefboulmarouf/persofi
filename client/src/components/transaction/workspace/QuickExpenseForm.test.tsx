@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { WorkspaceReferencesProvider } from "./workspaceReferences";
 import { QuickExpenseForm } from "./QuickExpenseForm";
 import { todayLocal } from "./quickExpense";
 import { AccountTypeEnum, CurrencyEnum } from "../../../model/PersofiModels";
@@ -108,7 +109,14 @@ function renderForm() {
         <QueryClientProvider client={client}>
             <MemoryRouter initialEntries={["/transactions/new"]}>
                 <Routes>
-                    <Route path="/transactions/new" element={<QuickExpenseForm />} />
+                    <Route
+                        path="/transactions/new"
+                        element={
+                            <WorkspaceReferencesProvider>
+                                <QuickExpenseForm />
+                            </WorkspaceReferencesProvider>
+                        }
+                    />
                     <Route path="/transactions/:id" element={<p>Saved transaction page</p>} />
                 </Routes>
                 <Location />

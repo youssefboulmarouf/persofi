@@ -596,14 +596,51 @@ Verification (2026-12-05):
   11. the hint never shown.
   12. After the review fix, two more: the page not clamped; the page clamped but not stored, so the old page came back.
 
-### [ ] R1-19 — Narrow React Query Caching (S)
+### [x] R1-19 — Narrow React Query Caching (S)
 
 Plan: Step 9. Depends on: R1-17.
 
-- Replace the blanket `invalidateQueries(["transactions"])` in `useTransactions.ts` with targeted cache updates after create, update, process and delete. Invalidate `balances` only after process.
-- Set a short `staleTime` for transactions and a longer one for reference data (accounts, stores, persons, categories, products, brands).
-- Remove duplicate reference-data subscriptions in nested forms. Fetch once in the workspace and pass the data down.
-- Measure again against the R1-11 baseline. Server pagination stays in R3 unless the numbers show a problem.
+- [x] Replace the blanket `invalidateQueries(["transactions"])` in `useTransactions.ts` with targeted cache updates after create, update, process and delete. Invalidate `balances` only after process.
+  - Every write already answers with the stored transaction (`getById`, the same shape as the GET). `hooks/transactionCache.ts` puts that answer into the list, at the place the server's order (date desc, id desc) would put it, and into the transaction's own entry.
+  - Delete takes the transaction out of the list and stores its entry as `null`, the "not found" value.
+  - Process also invalidates `balances`. A processed refund also invalidates its expense's refundable amount, which the blanket invalidation used to cover.
+  - Nothing else is refetched. The legacy `updateTransaction`/`processTransaction` calls now return the server's answer instead of dropping it.
+  - Tests:
+    - `transactionCache.test.ts` (8): order, replacement, a list never loaded, what is and isn't invalidated for a draft, a process, a processed refund and a delete.
+    - Over the fake server: "a save is one request: the list and the saved transaction come from its answer" (no GET at all after Save Draft), and "processing from the list updates the row from the server's answer, without reloading the list".
+    - R1-17's classic-edit test still passes, so a changed draft still remounts the form.
+  - Review fix: a GET that started before a write could land after it and put the older state back, for example a processed transaction shown as a draft, or a deleted draft back in the list.
+    - Before writing, the list and the transaction's entry now await `cancelQueries` for any fetch in flight.
+    - If the list was still on its first load, there's nothing to patch, so it is fetched again rather than left empty.
+    - The mutation hooks return this promise, so `mutateAsync` (and the workspace's navigation) waits for the cache to be written.
+    - Tests: "can't put a draft back after it was processed", "can't bring a deleted draft back", "loads the list again when the write lands during its first load". Each uses a real `QueryClient` and GETs answered only after the write.
+- [x] Set a short `staleTime` for transactions and a longer one for reference data (accounts, stores, persons, categories, products, brands).
+  - `hooks/staleTimes.ts`: 30 s for the list, a transaction and its refundable amount; 5 min for the six reference lists. Their own mutations still invalidate them.
+  - A restore replaces everything behind the cache, so Settings now invalidates every query after a successful restore. Its message no longer asks for a page refresh.
+  - Tests: the "fetches each reference list once…" test checks each list and the draft are still fresh after loading. `Settings.test.tsx`: "refetches every cached list after a successful restore", "keeps the cache when the restore fails".
+- [x] Remove duplicate reference-data subscriptions in nested forms. Fetch once in the workspace and pass the data down.
+  - `workspace/workspaceReferences.tsx`: `TransactionWorkspace` fetches the six lists once in `WorkspaceReferencesProvider`. The page, `QuickExpenseForm`, `AmountEntryForm` and `RefundForm` read them from it, with their loading and error states. A form used outside the provider throws instead of quietly subscribing again.
+  - The classic dialog on a draft's page was mounted while closed, which kept its own subscriptions running. It is now mounted only while open (it goes in R1-20).
+  - Test: "fetches each reference list once for the whole workspace, and keeps it fresh" (one subscriber and one GET per list on a draft's page).
+- [x] Measure again against the R1-11 baseline. The API is unchanged; what changed is what the UI waits for after a save. Save: 53.9 → 20.4 ms median. Process: 72.1 → 31.8 ms, including a balances refetch, the worst case. See "R1-19" under API timings. Server pagination stays in R3.
+
+Verification (2026-12-06):
+- 202 client tests pass after the review fix (199 before it, three full runs in a row). One earlier run, right after a build, had two failures I didn't capture, most likely timeouts under load. Lint (0 errors; 69 warnings, all there before), typecheck, format and build pass.
+- Thirteen rules were broken on purpose and the tests caught each one:
+  1. the workspace save back to the blanket invalidation;
+  2. the list's process back to it;
+  3. the saved transaction's own entry not set;
+  4. balances not refetched after process;
+  5. balances refetched after a draft save;
+  6. refundable not refetched after a processed refund;
+  7. a saved transaction always put first;
+  8. a deleted transaction still cached as found;
+  9. accounts with no `staleTime`;
+  10. the transaction with no `staleTime`;
+  11. the classic dialog always mounted;
+  12. a form subscribing to accounts itself again;
+  13. a restore that doesn't refetch.
+  14. After the review fix, three more: the list fetch not cancelled; the transaction's fetch not cancelled; a cancelled first load never fetched again.
 
 ### [ ] R1-20 — Parity Verification and Legacy Removal (S)
 
@@ -688,3 +725,19 @@ Run `scripts/measure-api-timings.sh` from the repo root (needs Docker; about 2 m
 | Process + list and balances refetch (UI process) | 70.4 | 105.6 | 106.7 |
 
 Times in ms. The API is not the bottleneck: a full save or process round trip is about 0.1 s of the ~30 s entry.
+
+**R1-19 (2026-12-06), same script and data volume.** The script now times both the R1-11 flows and the R1-19 ones:
+
+| Call | Median | p95 | Max |
+|---|---|---|---|
+| GET /api/transactions (list load) | 20.3 | 47.9 | 54.0 |
+| GET /api/balances | 3.5 | 5.1 | 5.5 |
+| POST /api/transactions (draft, 1 item) | 16.7 | 28.3 | 32.3 |
+| POST /api/transactions (draft, 5 items) | 18.6 | 93.3 | 126.7 |
+| POST /api/transactions/:id/process | 30.6 | 62.0 | 66.3 |
+| Create draft + list refetch (UI save, R1-11) | 53.9 | 110.2 | 110.5 |
+| Process + list and balances refetch (UI process, R1-11) | 72.1 | 132.3 | 134.0 |
+| Create draft, no refetch (UI save, R1-19) | 20.4 | 41.7 | 44.7 |
+| Process + balances refetch (UI process, R1-19) | 31.8 | 44.2 | 46.4 |
+
+A save no longer waits for the list: about 2.6× faster at the median. Processing refetches only balances, and only where they are shown. The API numbers match R1-11 within noise. One p95 is higher (5-item draft, 93 ms), with no change on the server; it is a single 30-run sample. Nothing here calls for server pagination before R3.

@@ -1,4 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { REFERENCE_STALE_MS } from "./staleTimes";
 import {
     fetchCategories,
     createCategory,
@@ -9,6 +10,7 @@ import {
 export const useCategories = () => {
     return useQuery({
         queryKey: ["categories"],
+        staleTime: REFERENCE_STALE_MS,
         queryFn: fetchCategories,
     });
 };

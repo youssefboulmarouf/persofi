@@ -62,6 +62,8 @@ interface Write {
     key: string | null;
 }
 let writes: Write[];
+/** Paths of every GET, in order (R1-19: what a save makes the page fetch again). */
+let gets: string[];
 /** Stored transactions the page can load, by id. */
 let stored: Record<number, TransactionJson>;
 /** Answers a write; by default stores the transaction under the next id (or its own) and returns it. */
@@ -80,6 +82,7 @@ const storeIt = (write: Write, status = 201) => {
 
 beforeEach(() => {
     writes = [];
+    gets = [];
     stored = {};
     nextId = 90;
     reply = (write) => storeIt(write);
@@ -96,6 +99,7 @@ beforeEach(() => {
             writes.push(write);
             return reply(write);
         }
+        gets.push(path);
         if (path === "/api/accounts") return json(200, accounts);
         const one = /^\/api\/transactions\/(\d+)$/.exec(path);
         if (one) {
@@ -556,4 +560,61 @@ describe("disabled buttons say why", () => {
             "Accounts couldn't load, so it can't be saved yet. Retry above.",
         );
     });
+});
+
+describe("caching (R1-19)", () => {
+    it(
+        "a save is one request: the list and the saved transaction come from its answer",
+        async () => {
+            await newExpense("7.25");
+            // The list (for recent accounts) and the reference lists are loaded.
+            await waitFor(() => expect(gets).toContain("/api/transactions"));
+            gets = [];
+
+            fireEvent.click(button("Save Draft"));
+            await waitFor(() => expect(location()).toHaveTextContent("/transactions/90"));
+            expect(await screen.findByRole("form", { name: "Quick expense" })).toBeInTheDocument();
+            expect(total()).toHaveValue("7.25");
+
+            expect(writes).toHaveLength(1);
+            // Not the list again, not the draft just saved, not the reference lists.
+            expect(gets).toEqual([]);
+            // The list now holds the draft, from the save's answer.
+            const list = queryClient.getQueryData<TransactionJson[]>(["transactions"]);
+            expect(list?.map((t) => t.id)).toContain(90);
+        },
+        SLOW,
+    );
+
+    it(
+        "fetches each reference list once for the whole workspace, and keeps it fresh",
+        async () => {
+            stored[5] = tx({ id: 5 });
+            renderAt("/transactions/5");
+            expect(await screen.findByRole("form", { name: "Quick expense" })).toBeInTheDocument();
+            await waitFor(() => expect(gets).toContain("/api/brands"));
+
+            // The page (summary, refund link) and the form inside it share one subscription each.
+            for (const key of [
+                "accounts",
+                "stores",
+                "persons",
+                "categories",
+                "products",
+                "brands",
+            ]) {
+                const query = queryClient.getQueryCache().find({ queryKey: [key] })!;
+                expect([key, query.getObserversCount()]).toEqual([key, 1]);
+                // Fresh for minutes, so moving between pages doesn't refetch it.
+                expect([key, query.isStale()]).toEqual([key, false]);
+                expect([key, gets.filter((path) => path === `/api/${key}`)]).toEqual([
+                    key,
+                    [`/api/${key}`],
+                ]);
+            }
+            const draft = queryClient.getQueryCache().find({ queryKey: ["transactions", 5] })!;
+            expect(draft.isStale()).toBe(false);
+        },
+        SLOW,
+    );
 });

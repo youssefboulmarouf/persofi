@@ -42,6 +42,8 @@ const defaultList = [
 ];
 /** What the server returns this test. */
 let list: TransactionJson[];
+/** Every request, as "METHOD path". */
+let requests: string[];
 
 const json = (body: unknown) =>
     new Response(JSON.stringify(body), {
@@ -51,8 +53,15 @@ const json = (body: unknown) =>
 
 beforeEach(() => {
     list = defaultList;
-    jest.spyOn(global, "fetch").mockImplementation(async (input) => {
+    requests = [];
+    jest.spyOn(global, "fetch").mockImplementation(async (input, init) => {
         const path = String(input).replace(/^.*?\/api\//, "/api/");
+        requests.push(`${init?.method ?? "GET"} ${path}`);
+        const processing = /^\/api\/transactions\/(\d+)\/process$/.exec(path);
+        if (processing) {
+            const found = list.find((t) => t.id === Number(processing[1]))!;
+            return json({ ...found, processed: true });
+        }
         return json(path === "/api/transactions" ? list : []);
     });
 });
@@ -190,6 +199,22 @@ describe("transactions list (R1-18)", () => {
             userEvent.click(await screen.findByRole("option", { name: "All" }));
             await waitFor(() => expect(shownIds()).toHaveLength(10));
             expect(shownIds()[0]).toBe(100);
+        },
+        SLOW,
+    );
+
+    it(
+        "processing from the list updates the row from the server's answer, without reloading the list (R1-19)",
+        async () => {
+            renderList();
+            await screen.findByRole("button", { name: "Open transaction 9" });
+            requests = [];
+
+            userEvent.click(within(rowOf(9)).getByRole("button", { name: "process" }));
+            await waitFor(() =>
+                expect(within(rowOf(9)).getByText("Processed")).toBeInTheDocument(),
+            );
+            expect(requests).toEqual(["POST /api/transactions/9/process"]);
         },
         SLOW,
     );

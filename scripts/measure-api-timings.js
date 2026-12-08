@@ -115,17 +115,28 @@ async function main() {
     await timed("POST /api/transactions/:id/process", async (i) => {
         return (await call("POST", `/transactions/${drafts[i]}/process`)).ms;
     });
-    // What the current UI waits for after saving: the mutation, then the invalidated list refetch.
-    await timed("Create draft + list refetch (UI save)", async () => {
+    // What the R1-11 UI waited for after saving: the mutation, then the invalidated list refetch.
+    await timed("Create draft + list refetch (UI save, R1-11)", async () => {
         const created = await call("POST", "/transactions", expense(account.id, 1));
         const refetch = await call("GET", "/transactions");
         return created.ms + refetch.ms;
     });
     let next = WARMUP + RUNS;
-    await timed("Process + list and balances refetch (UI process)", async () => {
+    await timed("Process + list and balances refetch (UI process, R1-11)", async () => {
         const processed = await call("POST", `/transactions/${drafts[next++]}/process`);
         const [txs, balances] = await Promise.all([call("GET", "/transactions"), call("GET", "/balances")]);
         return processed.ms + Math.max(txs.ms, balances.ms);
+    });
+    // R1-19: the caches take the save's answer, so a save is the mutation alone.
+    await timed("Create draft, no refetch (UI save, R1-19)", async () => {
+        return (await call("POST", "/transactions", expense(account.id, 1))).ms;
+    });
+    // R1-19: processing refetches only balances, and only where they are shown (worst case here).
+    await timed("Process + balances refetch (UI process, R1-19)", async () => {
+        const draft = await call("POST", "/transactions", expense(account.id, 1));
+        const processed = await call("POST", `/transactions/${draft.json.id}/process`);
+        const balances = await call("GET", "/balances");
+        return processed.ms + balances.ms;
     });
 
     const after = await call("GET", "/transactions");
