@@ -706,8 +706,8 @@ Verification (2026-12-07):
 
 Plan: Step 22 (manual subset). Depends on: R1-20.
 
-- [ ] Measure again: a simple expense takes under 20 seconds, and itemized entry opens no nested dialog.
-  - [ ] Under 20 s: **open, waiting on a stopwatch timing by the user.** Measured so far: a simple expense is 2 clicks and 5 keystrokes (New Transaction, type the total, Save & Process). Focus starts on Total and the card is remembered. The app's share is about 0.55 s, scripted in Chrome. A keystroke-level estimate puts a person at about 9–10 s. That is an estimate, not a timing.
+- [x] Measure again: a simple expense takes under 20 seconds, and itemized entry opens no nested dialog.
+  - [x] Under 20 s: **12 s median** by the user's stopwatch, 2026-12-08 (12, 14 and 11 s). Timed from clicking New Transaction on the list to "Processed · read-only", with the card remembered. The flow is 2 clicks and 5 keystrokes (New Transaction, type the total, Save & Process), and focus starts on Total. The app's share is about 0.55 s, scripted in Chrome. Before the timing, the keystroke-level estimate was about 9–10 s.
   - [x] No nested dialog: entering an expense with 5 item rows opened no dialog, modal or drawer of any kind. Control: the same detector does record the delete-draft confirmation.
 - [x] Confirm that an API failure does not discard the form. In every case below, the form kept what was typed and showed the reason above the buttons. Transient failures (the faked ones and the lost response) succeeded when saved again without editing anything. The draft-edit case was saved again with Save & Process instead of Save Draft. The `BACKDATED_TRANSACTION` rejection is not transient: saving it again unchanged would fail the same way, so it was saved again after correcting the date. Balances were checked after each successful save.
   - **Rejected or failed requests wrote nothing.**
@@ -731,13 +731,15 @@ Follow-up found (not a blocker, the form is kept and the Date field flagged): th
 
 ### Phase 2 Gate / Release 1 Checklist
 
-- [ ] A simple expense is entered and processed in under 20 seconds.
+- [x] A simple expense is entered and processed in under 20 seconds. (R1-21: 12 s median by stopwatch)
 - [x] Itemized entry opens no nested item dialog. (R1-21)
 - [x] Income, transfer, credit payment and refund all work in the new workspace. (R1-20 parity run; R1-21 again with failures and retries)
 - [x] An API failure does not discard the form. (R1-21, six cases)
 - [x] The legacy dialogs are removed after parity is verified. (R1-20)
 - [x] Backup export and restore round-trip after all Release 1 migrations. (R1-21: identical export after restore)
 - [x] All quality gates and backend tests are green. (2026-12-08)
+
+Signed off 2026-12-08.
 
 ---
 
@@ -763,7 +765,7 @@ Receipt upload and extraction (Release 2), server pagination (R3 unless measured
 
 | Metric | Baseline (R1-11, 2026-12-05) | Release 1 (R1-21) | Target |
 |---|---|---|---|
-| Simple expense, open → processed | ~30 s (one item that already exists; an item is required, see below) | No item needed: 2 clicks + 5 keystrokes; app time 0.55 s median; estimated ~9–10 s for a person. **Stopwatch pending** | < 20 s |
+| Simple expense, open → processed | ~30 s (one item that already exists; an item is required, see below) | No item needed: 2 clicks + 5 keystrokes; app time 0.55 s median; **12 s median by stopwatch** (12, 14, 11 s; the estimate was ~9–10 s) | < 20 s |
 | Expense with one categorised item | (the baseline above) | 6 clicks + 18 keystrokes; app time 1.5 s median; estimated ~22–25 s | — |
 | Expense with a product that doesn't exist yet | Entry is lost and restarted from scratch after creating the product | No restart: item rows take free text; no dialog opens | No restart |
 | Itemized expense | Up to 5–7 min for ~20 items (5 items not timed separately) | 5 rows inline on one page, no dialog; not timed by hand | — |
