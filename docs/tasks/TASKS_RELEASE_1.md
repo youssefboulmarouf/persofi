@@ -702,23 +702,42 @@ Verification (2026-12-07):
   6. no note naming the draft;
   7. no wrapper around disabled buttons, so their tooltip never shows.
 
-### [ ] R1-21 — Release 1 Acceptance (S)
+### [x] R1-21 — Release 1 Acceptance (S)
 
 Plan: Step 22 (manual subset). Depends on: R1-20.
 
-- Measure again: a simple expense takes under 20 seconds, and itemized entry opens no nested dialog.
-- Confirm that an API failure does not discard the form.
-- Record the results under "Measurements".
+- [ ] Measure again: a simple expense takes under 20 seconds, and itemized entry opens no nested dialog.
+  - [ ] Under 20 s: **open, waiting on a stopwatch timing by the user.** Measured so far: a simple expense is 2 clicks and 5 keystrokes (New Transaction, type the total, Save & Process). Focus starts on Total and the card is remembered. The app's share is about 0.55 s, scripted in Chrome. A keystroke-level estimate puts a person at about 9–10 s. That is an estimate, not a timing.
+  - [x] No nested dialog: entering an expense with 5 item rows opened no dialog, modal or drawer of any kind. Control: the same detector does record the delete-draft confirmation.
+- [x] Confirm that an API failure does not discard the form. In every case below, the form kept what was typed and showed the reason above the buttons. Transient failures (the faked ones and the lost response) succeeded when saved again without editing anything. The draft-edit case was saved again with Save & Process instead of Save Draft. The `BACKDATED_TRANSACTION` rejection is not transient: saving it again unchanged would fail the same way, so it was saved again after correcting the date. Balances were checked after each successful save.
+  - **Rejected or failed requests wrote nothing.**
+    - A real server rule, `BACKDATED_TRANSACTION` (409): date and total kept, the Date field flagged. The transaction count was unchanged after the rejection. After the date was changed to today, the save succeeded.
+    - The rest were failures faked in the browser (Playwright routes), so the request never reached the server. They show how the form handles each failure; writing nothing on the server is a given there.
+      - A 500 on Save & Process of an itemized expense: total, account and item kept. Transaction count unchanged; the retry added exactly one.
+      - The server unreachable on Save Draft of an income: amount and notes kept, with "Couldn't reach the server. Nothing was lost…". The retry added exactly one draft.
+      - A 503 while editing a draft: the edited amount kept, the stored draft unchanged.
+      - A 500 on a refund: the refund total kept. After the retry, the balance moved by one refund.
+  - **The lost response did write, once, and the retry added nothing.** The request did reach the server, which committed the transaction and its balance change; only the answer was dropped. The form was kept. The retry sent the same Idempotency-Key, and the server replayed the stored result instead of posting again. In total: one transaction and one balance change for the two attempts.
+- [x] Record the results under "Measurements".
+
+Verification (2026-12-08), Chrome against a disposable database (production client build, the R1-20 harness; not committed). 30/30 checks passed, no page errors:
+- Simple expense ×5: median 548 ms from clicking New Transaction to the processed view (499–787 ms). Visa balance correct after all five.
+- Expense with one categorised item ×3 (the R1-11 baseline shape): 6 clicks and 18 keystrokes, median 1.5 s of app time. Keystroke-level estimate for a person: about 22–25 s.
+- Itemized, 5 rows, one of them a product that is in no catalogue: stored and processed with "Fully itemized". The R1-11 "entry is lost and restarted" case is gone: item rows take free text.
+- Backup: export → restore → export is identical for every table (3 accounts, 18 balances, 18 transactions, 9 items, …). Balances are unchanged after the restore. Restoring clears idempotency records by design, so a replay after a restore is treated as a new request.
+- Gates: backend 424/424 (`scripts/run-backend-tests.sh`), client 212/212. Lint, typecheck, format and build pass in `app/` and `client/`.
+
+Follow-up found (not a blocker, the form is kept and the Date field flagged): the `BACKDATED_TRANSACTION` message is written for developers: "Transaction date 2026-12-05T00:00:00.000Z is before the latest balance date 2026-12-08T00:00:00.000Z for account [id=1]". It should name the account and the day in plain words.
 
 ### Phase 2 Gate / Release 1 Checklist
 
 - [ ] A simple expense is entered and processed in under 20 seconds.
-- [ ] Itemized entry opens no nested item dialog.
-- [ ] Income, transfer, credit payment and refund all work in the new workspace.
-- [ ] An API failure does not discard the form.
-- [ ] The legacy dialogs are removed after parity is verified.
-- [ ] Backup export and restore round-trip after all Release 1 migrations.
-- [ ] All quality gates and backend tests are green.
+- [x] Itemized entry opens no nested item dialog. (R1-21)
+- [x] Income, transfer, credit payment and refund all work in the new workspace. (R1-20 parity run; R1-21 again with failures and retries)
+- [x] An API failure does not discard the form. (R1-21, six cases)
+- [x] The legacy dialogs are removed after parity is verified. (R1-20)
+- [x] Backup export and restore round-trip after all Release 1 migrations. (R1-21: identical export after restore)
+- [x] All quality gates and backend tests are green. (2026-12-08)
 
 ---
 
@@ -744,12 +763,15 @@ Receipt upload and extraction (Release 2), server pagination (R3 unless measured
 
 | Metric | Baseline (R1-11, 2026-12-05) | Release 1 (R1-21) | Target |
 |---|---|---|---|
-| Simple expense, open → processed | ~30 s (one item that already exists; an item is required, see below) | | < 20 s |
-| Expense with a product that doesn't exist yet | Entry is lost and restarted from scratch after creating the product | | No restart |
-| Itemized expense | Up to 5–7 min for ~20 items (5 items not timed separately) | | — |
-| Transaction list load | 21.6 ms median, 43.9 ms p95 (104 transactions, 56.5 KiB) | | — |
-| Create / process mutation | Create 18.9 ms (1 item) / 20.0 ms (5 items) median; process 26.2 ms median, 44.3 ms p95 | | — |
-| UI save / process incl. refetch | Save + list refetch 54.8 ms; process + list and balances refetch 70.4 ms (medians) | | — |
+| Simple expense, open → processed | ~30 s (one item that already exists; an item is required, see below) | No item needed: 2 clicks + 5 keystrokes; app time 0.55 s median; estimated ~9–10 s for a person. **Stopwatch pending** | < 20 s |
+| Expense with one categorised item | (the baseline above) | 6 clicks + 18 keystrokes; app time 1.5 s median; estimated ~22–25 s | — |
+| Expense with a product that doesn't exist yet | Entry is lost and restarted from scratch after creating the product | No restart: item rows take free text; no dialog opens | No restart |
+| Itemized expense | Up to 5–7 min for ~20 items (5 items not timed separately) | 5 rows inline on one page, no dialog; not timed by hand | — |
+| Transaction list load | 21.6 ms median, 43.9 ms p95 (104 transactions, 56.5 KiB) | 22.5 ms median, 44.6 ms p95 (same data) | — |
+| Create / process mutation | Create 18.9 ms (1 item) / 20.0 ms (5 items) median; process 26.2 ms median, 44.3 ms p95 | Create 19.4 / 22.4 ms; process 26.9 ms median, 50.8 ms p95 | — |
+| UI save / process incl. refetch | Save + list refetch 54.8 ms; process + list and balances refetch 70.4 ms (medians) | Save, no refetch 19.4 ms; process + balances refetch 33.3 ms (medians) | — |
+
+Estimates use the keystroke-level model: 1.2 s to point and click, 0.28 s a keystroke, 1.35 s to think before each field, 0.4 s to move between mouse and keyboard. They are not timings; the 20 s target is checked with a stopwatch.
 
 ### Entry with the current dialogs
 
@@ -794,3 +816,19 @@ Times in ms. The API is not the bottleneck: a full save or process round trip is
 | Process + balances refetch (UI process, R1-19) | 31.8 | 44.2 | 46.4 |
 
 A save no longer waits for the list: about 2.6× faster at the median. Processing refetches only balances, and only where they are shown. The API numbers match R1-11 within noise. One p95 is higher (5-item draft, 93 ms), with no change on the server; it is a single 30-run sample. Nothing here calls for server pagination before R3.
+
+**R1-21 (2026-12-08), same script and data volume** (104 transactions, 191 items, 56.5 KiB list):
+
+| Call | Median | p95 | Max |
+|---|---|---|---|
+| GET /api/transactions (list load) | 22.5 | 44.6 | 61.6 |
+| GET /api/balances | 4.0 | 5.9 | 10.3 |
+| POST /api/transactions (draft, 1 item) | 19.4 | 30.4 | 33.1 |
+| POST /api/transactions (draft, 5 items) | 22.4 | 35.7 | 59.5 |
+| POST /api/transactions/:id/process | 26.9 | 50.8 | 64.6 |
+| Create draft + list refetch (UI save, R1-11) | 56.4 | 129.7 | 132.2 |
+| Process + list and balances refetch (UI process, R1-11) | 70.6 | 101.3 | 120.1 |
+| Create draft, no refetch (UI save, R1-19) | 19.4 | 34.9 | 37.9 |
+| Process + balances refetch (UI process, R1-19) | 33.3 | 70.0 | 80.2 |
+
+Within noise of R1-11 and R1-19. The UI flows Release 1 uses (the R1-19 rows) stay about 2–3× faster than the R1-11 ones.
