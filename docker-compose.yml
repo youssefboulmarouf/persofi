@@ -29,7 +29,7 @@ services:
       mysql:
         condition: service_healthy
     ports:
-      - "5000:5000"
+      - "5001:5000"
 
   web:
     image: persofi-web:prod
@@ -37,7 +37,7 @@ services:
       context: ./client
       dockerfile: Dockerfile.prod
       args:
-        REACT_APP_API_BASE_URL: "http://localhost:5000"
+        REACT_APP_API_BASE_URL: "http://localhost:5001"
     container_name: persofi-web
     depends_on:
       - api

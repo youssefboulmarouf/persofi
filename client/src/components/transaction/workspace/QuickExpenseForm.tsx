@@ -21,7 +21,7 @@ import {
     TransactionJson,
 } from "../../../model/PersofiModels";
 import { useWorkspaceReferences } from "./workspaceReferences";
-import { ItemInputs, ItemRows, VariantOption, inputId } from "./ItemRows";
+import { ItemInputs, ItemRows, VariantOption, inputId } from "./ItemRowsEditor";
 import { ItemErrors, ItemRow, allocationOf, buildItems, rowErrors } from "./itemRows";
 import { useTransactions } from "../../../hooks/useTransactions";
 import { rankByRecent, readRemembered, recentIds, remember } from "./entryDefaults";
