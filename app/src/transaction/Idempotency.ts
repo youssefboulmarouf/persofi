@@ -72,6 +72,15 @@ export function idempotentRequest(
     };
 }
 
+/** Whether two versions of a transaction would post the same: same fields, same set of items. */
+export function sameContents(a: TransactionJson, b: TransactionJson): boolean {
+    const contents = (transaction: TransactionJson) => {
+        const { items, ...fields } = canonicalTransaction(transaction);
+        return stableStringify({ ...fields, items: items.map(stableStringify).sort() });
+    };
+    return contents(a) === contents(b);
+}
+
 /**
  * Returns the transaction id a completed request with this key produced, or null for a new key.
  * Call it after the operation's posting locks are held, so a competing request with the same

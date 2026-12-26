@@ -743,6 +743,96 @@ Signed off 2026-12-08.
 
 ---
 
+## Post-Sign-off Additions (R1C)
+
+Added 2026-12-25, after the Release 1 sign-off, to be finished before R2A starts. The sign-off above stands; these tasks have their own acceptance.
+
+**Problem.** Several memberships are paid monthly and the same data is re-entered every month. Entry is done in batches, so charge dates are often older than transactions already entered, and posting is rejected as back-dated (POSTING_MATRIX §7).
+
+**Approach.** Due payments become drafts with their real charge dates. Everything else in the batch is saved as a draft too, in any order, and the drafts are then processed oldest first. Nothing is ever posted without the user confirming it.
+
+### [x] R1-22 — Process All Drafts in Date Order (S)
+
+Depends on: R1-17, R1-18. Useful on its own.
+
+- Add **Process all drafts** to the transactions list, shown when at least one draft can be processed.
+- It covers every draft dated today or earlier, **including those hidden by the list filters**. Drafts dated in the future are left out and counted in the dialog: posting one would block every earlier transaction on that account.
+- Confirm first, since processed transactions can't be edited or deleted. The dialog lists the drafts in processing order with date, description and amount.
+- Order: date ascending, then id ascending.
+- Process one draft at a time through the existing `POST /api/transactions/:id/process`, with one `Idempotency-Key` per draft. No new batch endpoint: each draft stays atomic on its own.
+- **Stop at the first failure.** Continuing could post a later transaction on the same account and make the failed one back-dated. Show how many were processed, which draft failed and why, with a link to it. Drafts already processed stay processed.
+- Running it again continues with the remaining drafts. If a response was lost, the retry reuses that draft's key.
+- While it runs, show progress and disable the other process and delete actions.
+- Rewrite the `BACKDATED_TRANSACTION` message in plain words, naming the account and the day (follow-up from R1-21). Keep the `code` and the 409 status. The message suggests using today's date with the real date in the notes.
+
+Acceptance (client tests in `Transactions.test.tsx`, "process all drafts (R1-22)"):
+- [x] Drafts entered out of date order on one account are all processed, and the balance rows are in date order. Tests: "processes hidden drafts oldest first…" (order sent) and, over HTTP, "posts drafts entered out of date order when they are processed oldest first" (`processing.integration.test.ts`).
+- [x] Two drafts on the same day are processed in id order. Same client test.
+- [x] Drafts hidden by the filters are included; future-dated drafts are not, and the dialog says how many were left out. Same client test.
+- [x] When one of three fails, the ones before it stay processed, the ones after it are not attempted, and the page names the failed draft and the reason. Test: "stops at the first failure, names the draft and links to it".
+- [x] Retrying after a lost response doesn't apply a balance twice. Tests: "reuses the draft's key after a lost answer…" and, over HTTP, "replays a keyed retry, and rejects an unkeyed repeat or another draft with the key" (`saveAndProcess.integration.test.ts`).
+- [x] A double click starts one run. Test: "starts one run on a double click…".
+- [x] Over HTTP, a back-dated process returns 409 `BACKDATED_TRANSACTION` with the new message, and balances and `processed` are unchanged. Test: "rejects back-dated processing without writing a balance or marking the transaction".
+
+Decisions:
+- The run happens in the confirmation dialog, which can't be closed meanwhile; that is what keeps the other process and delete actions out of reach. Leaving the page (browser Back) stops the run after the draft in flight.
+- After any failure the transactions and balances are refetched, since a lost response may have been a success.
+
+Review fixes (2026-12-26):
+- [x] **Only what the user confirmed is posted.** `POST /api/transactions/:id/process` takes an optional `expected` draft, which the client always sends. It is compared with the stored draft under its row lock; a difference is a 409 `TRANSACTION_CHANGED` and nothing is written. Contents are compared, so no version column or migration was needed. Tests: "processing the draft the user confirmed (R1-22)" in `retryAndRollback.integration.test.ts`, including an edit that commits while the process request waits (forced overlap).
+- [x] **Offline fails at once.** Processing uses `networkMode: "always"`, so it is never paused and never sent later on reconnect. Test: "fails at once when offline…".
+- [x] **A lost response is reconciled.** The client asks the server for that transaction. If it was processed, it counts and the run goes on. If the server can't be asked, the page says the draft may have been processed. Tests: "counts a draft whose answer was lost…" and "fails at once when offline…".
+
+- An unprocessed starting balance (account setup failed halfway) is included, although the list never shows it: the account can't be posted to without it.
+
+Verification (2026-12-26, after the review fixes): backend 431/431, client 219/219; lint (0 errors), typecheck, format and build pass in `app/` and `client/`. Eight rules were broken on purpose and the tests caught each one: the double-click guard, stopping at a failure, key reuse, same-day order, leaving out future drafts, the locked dialog, the refetch after a failure, and the back-dating rule. Six more were broken for the review fixes, also all caught, including comparing the draft before taking the lock instead of under it. Not checked in a real browser.
+
+### [ ] R1-23 — Recurring Monthly Payments (L)
+
+Depends on: R1-22, R1-07.
+
+**Scope.** Monthly expenses only. No weekly or yearly schedules, no recurring income or transfers, no automatic posting, no background scheduler, no notifications outside the app.
+
+**Data** (one additive migration; take a JSON backup first):
+- `RecurringPayment`: name, amount, pay account, day of month (1–31), start month, active; optional store, person, category and notes.
+- `RecurringPaymentOccurrence`: recurring payment, month (`YYYY-MM`), status `ADDED` or `SKIPPED`, and the transaction when added. **Unique on (recurring payment, month)**, so a month can't be added twice.
+- Deleting a draft removes its occurrence, so the month is due again. Deleting a recurring payment removes its occurrences and keeps its transactions.
+
+**Due rules:**
+- A month is due when the payment is active, the month is not before the start month, its charge date is today or earlier, and it has no occurrence. Missed months are all listed, oldest first.
+- Day 29–31 falls on the last day of a shorter month.
+- Due months are computed on request, not stored. The client sends its local date as "today", because the server may run in UTC.
+- Pausing hides the payment's due months. Resuming sets the start month to the current month, so months missed while paused don't come due; the UI says so.
+
+**API** (`app/src/recurring-payment/`):
+- List, create, update and delete recurring payments; list due months; skip a month and undo a skip.
+- Add as drafts: takes the chosen payments, months and amounts, and creates all drafts and occurrences in **one database transaction**. If any month was already added or skipped, the whole request is a 409 with code `RECURRING_MONTH_RECORDED` and nothing is written.
+- Drafts go through the normal transaction validation and creation code. They are Expenses with tax 0 and the total equal to the amount.
+- With a category, the draft gets one item for the membership (name, quantity 1, full amount), because categories are stored on items. Without a category it gets no items.
+
+**UI:**
+- A **Recurring payments** page to add, edit, pause, resume and delete.
+- A **Due** panel on the transactions page, hidden when nothing is due. Each row shows name, charge date, account and an editable amount, and can be deselected or skipped. An amount changed here applies to that month only.
+- The same **Due** panel on the dashboard, sharing one component and one query with the transactions page. After adding drafts there, it links to the transactions page to process them. This is a requested exception to the "no dashboard expansion" guardrail; nothing else on the dashboard changes.
+- **Add as drafts** creates the selected rows and refreshes the list, ready for R1-22.
+- A row whose account is inactive can't be added, and says why.
+- After a failed or lost response, the panel keeps the edited amounts and reloads what is due.
+
+**Backup:** export and restore both new tables. A backup made before this task still restores, leaving them empty. Update the backup section in `docs/OPERATIONS.md`.
+
+Acceptance:
+- Due rules are unit-tested: missed months, start month, a charge date of today and tomorrow, day 31 in February (leap and non-leap) and in a 30-day month, a year boundary, pause and resume.
+- Adding three due months creates three drafts with the right dates and amounts, and no balance changes.
+- If one row in the request is invalid, no draft or occurrence is written.
+- Two overlapping requests for the same month create one draft; the other gets 409 `RECURRING_MONTH_RECORDED` (forced overlap, not only `Promise.all`).
+- Deleting an added draft makes its month due again. A skipped month stays away until the skip is undone.
+- The dashboard and the transactions page show the same due months, and adding or skipping on one updates the other.
+- Editing a recurring payment doesn't change drafts or transactions already created.
+- Backup → restore → backup is identical with both tables filled, and a pre-R1-23 backup restores.
+- End to end: a due membership older than a grocery draft on the same account is added, and **Process all drafts** posts both in date order.
+
+---
+
 ## Dependency Overview
 
     R1-01 ─┬─ R1-02 ─┬─ R1-03 ─┬─ R1-06 ─┬─ R1-07 ─┐
@@ -756,6 +846,8 @@ Signed off 2026-12-08.
                  ├ R1-16 (needs R1-08)             │
                  └ R1-17 (needs R1-07, R1-09) ◄────┘
                        R1-18, R1-19 ─► R1-20 ─► R1-21 ─► Release 1
+
+    After sign-off: R1-22 ─► R1-23 ─► R2A
 
 ## Out of Scope for Release 1
 

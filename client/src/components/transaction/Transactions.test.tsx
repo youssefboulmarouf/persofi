@@ -1,7 +1,7 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, onlineManager } from "@tanstack/react-query";
 import { Transactions } from "./Transactions";
 import { TransactionJson, TransactionTypeEnum } from "../../model/PersofiModels";
 
@@ -48,6 +48,12 @@ let requests: string[];
 let writeFailure: { status: number; body: unknown } | null;
 /** When set, a process request waits for it before answering. */
 let processGate: Promise<void> | null;
+/** Answers the process request of one draft instead of the default success. */
+let processReply: Record<number, () => Response>;
+/** The Idempotency-Key of each process request, as [draft id, key]. */
+let processKeys: [number, string | null][];
+/** The draft each process request says the user saw. */
+let processExpected: TransactionJson[];
 
 const json = (body: unknown) =>
     new Response(JSON.stringify(body), {
@@ -60,6 +66,9 @@ beforeEach(() => {
     requests = [];
     writeFailure = null;
     processGate = null;
+    processReply = {};
+    processKeys = [];
+    processExpected = [];
     jest.spyOn(global, "fetch").mockImplementation(async (input, init) => {
         const path = String(input).replace(/^.*?\/api\//, "/api/");
         const method = init?.method ?? "GET";
@@ -73,10 +82,16 @@ beforeEach(() => {
         if (method === "DELETE") return new Response(null, { status: 204 });
         const processing = /^\/api\/transactions\/(\d+)\/process$/.exec(path);
         if (processing) {
+            const id = Number(processing[1]);
+            processKeys.push([id, new Headers(init?.headers).get("Idempotency-Key")]);
+            processExpected.push(JSON.parse(String(init?.body)).expected);
             if (processGate) await processGate;
+            if (processReply[id]) return processReply[id]();
             const found = list.find((t) => t.id === Number(processing[1]))!;
             return json({ ...found, processed: true });
         }
+        const detail = /^\/api\/transactions\/(\d+)$/.exec(path);
+        if (detail) return json(list.find((t) => t.id === Number(detail[1])));
         return json(path === "/api/transactions" ? list : []);
     });
 });
@@ -424,6 +439,211 @@ describe("list actions without the classic dialogs (R1-20)", () => {
                 "POST /api/transactions/9/process",
                 "POST /api/transactions/11/process",
             ]);
+        },
+        SLOW,
+    );
+});
+
+describe("process all drafts (R1-22)", () => {
+    const openBatch = async (count: number) => {
+        userEvent.click(
+            await screen.findByRole("button", { name: `Process all drafts (${count})` }),
+        );
+        return screen.findByRole("dialog");
+    };
+    const confirm = (dialog: HTMLElement) =>
+        within(dialog).getByRole("button", { name: "Process all" });
+    const processed = () => processKeys.map(([id]) => id);
+    // Entered out of order: 5 and 3 share a day, and all are hidden by the default dates.
+    const drafts = () => [
+        tx(8, `${NEXT}-01-01`),
+        tx(3, `${LAST}-02-12`),
+        tx(5, `${LAST}-02-12`),
+        tx(6, `${LAST}-02-05`),
+    ];
+
+    it(
+        "processes hidden drafts oldest first, the lower id first on a day, and leaves out future ones",
+        async () => {
+            list = drafts();
+            renderList();
+            const dialog = await openBatch(3);
+            expect(within(dialog).getByRole("alert", { name: "Future drafts" })).toHaveTextContent(
+                "1 draft dated after today is left out.",
+            );
+            const rows = within(dialog).getAllByRole("row").slice(1);
+            expect(rows.map((r) => r.textContent)).toEqual([
+                `${LAST}-02-05#6 Transaction 6-1.00`,
+                `${LAST}-02-12#3 Transaction 3-1.00`,
+                `${LAST}-02-12#5 Transaction 5-1.00`,
+            ]);
+            expect(processed()).toEqual([]);
+
+            userEvent.click(confirm(dialog));
+            expect(
+                await screen.findByRole("alert", { name: "Drafts processed" }),
+            ).toHaveTextContent("3 drafts processed.");
+            expect(processed()).toEqual([6, 3, 5]);
+            // Each request carries the draft as the dialog showed it, for the server to compare.
+            expect(processExpected).toEqual([drafts()[3], drafts()[1], drafts()[2]]);
+            // One key per draft.
+            const keys = processKeys.map(([, key]) => key);
+            expect(keys.every(Boolean)).toBe(true);
+            expect(new Set(keys).size).toBe(3);
+            await waitFor(() =>
+                expect(
+                    screen.queryByRole("button", { name: /^Process all drafts/ }),
+                ).not.toBeInTheDocument(),
+            );
+        },
+        SLOW,
+    );
+
+    it(
+        "stops at the first failure, names the draft and links to it",
+        async () => {
+            list = drafts();
+            processReply[3] = () =>
+                new Response(
+                    JSON.stringify({ code: "BACKDATED_TRANSACTION", message: "Too old." }),
+                    {
+                        status: 409,
+                    },
+                );
+            renderList();
+            userEvent.click(confirm(await openBatch(3)));
+
+            const alert = await screen.findByRole("alert", { name: "Batch stopped" });
+            expect(alert).toHaveTextContent("1 of 3 drafts processed. Stopped at #3: Too old.");
+            expect(processed()).toEqual([6, 3]);
+            userEvent.click(within(alert).getByRole("link", { name: "Open #3" }));
+            expect(location()).toHaveTextContent("/transactions/3");
+        },
+        SLOW,
+    );
+
+    it(
+        "reuses the draft's key after a lost answer, and refetches what is stored",
+        async () => {
+            list = [tx(6, `${LAST}-02-05`)];
+            processReply[6] = () => {
+                throw new TypeError("Failed to fetch");
+            };
+            renderList();
+            const dialog = await openBatch(1);
+            requests = [];
+            userEvent.click(confirm(dialog));
+            expect(await screen.findByRole("alert", { name: "Batch stopped" })).toHaveTextContent(
+                "Stopped at #6: The server didn't answer.",
+            );
+            await waitFor(() => expect(requests).toContain("GET /api/transactions"));
+
+            processReply = {};
+            await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+            userEvent.click(confirm(await openBatch(1)));
+            await screen.findByRole("alert", { name: "Drafts processed" });
+            expect(processKeys).toHaveLength(2);
+            expect(processKeys[0][1]).toBeTruthy();
+            expect(processKeys[1]).toEqual(processKeys[0]);
+        },
+        SLOW,
+    );
+
+    it(
+        "counts a draft whose answer was lost after the server processed it, and goes on",
+        async () => {
+            list = drafts();
+            processReply[6] = () => {
+                // The server committed; the answer never arrives.
+                list = list.map((t) => (t.id === 6 ? { ...t, processed: true } : t));
+                throw new TypeError("Failed to fetch");
+            };
+            renderList();
+            userEvent.click(confirm(await openBatch(3)));
+            expect(
+                await screen.findByRole("alert", { name: "Drafts processed" }),
+            ).toHaveTextContent("3 drafts processed.");
+            expect(processed()).toEqual([6, 3, 5]);
+            // The list knows #6 is processed too: no draft is left to process.
+            await waitFor(() =>
+                expect(
+                    screen.queryByRole("button", { name: /^Process all drafts/ }),
+                ).not.toBeInTheDocument(),
+            );
+        },
+        SLOW,
+    );
+
+    it(
+        "fails at once when offline, says the outcome isn't known, and sends nothing on reconnect",
+        async () => {
+            list = drafts();
+            renderList();
+            const dialog = await openBatch(3);
+            const online = global.fetch;
+            try {
+                act(() => onlineManager.setOnline(false));
+                let attempts = 0;
+                global.fetch = jest.fn(async () => {
+                    attempts++;
+                    throw new TypeError("Failed to fetch");
+                });
+                userEvent.click(confirm(dialog));
+                expect(
+                    await screen.findByRole("alert", { name: "Batch stopped" }),
+                ).toHaveTextContent(
+                    /^0 of 3 drafts processed\. Stopped at #6: .*Draft #6 isn't counted, but it may have been processed\./,
+                );
+                expect(attempts).toBe(2); // The process request, then the check.
+                await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+            } finally {
+                global.fetch = online;
+                requests = [];
+                act(() => onlineManager.setOnline(true));
+            }
+            await waitFor(() => expect(requests).toContain("GET /api/transactions"));
+            expect(requests.filter((r) => r.startsWith("POST"))).toEqual([]);
+        },
+        SLOW,
+    );
+
+    it(
+        "starts one run on a double click, shows progress and can't be closed meanwhile",
+        async () => {
+            list = drafts();
+            let release!: () => void;
+            processGate = new Promise((resolve) => (release = resolve));
+            renderList();
+            const dialog = await openBatch(3);
+            const button = confirm(dialog);
+            // Same tick: React hasn't re-rendered the button as disabled yet.
+            act(() => {
+                button.click();
+                button.click();
+            });
+            expect(
+                await within(dialog).findByRole("alert", { name: "Batch progress" }),
+            ).toHaveTextContent("Processing 1 of 3: draft #6…");
+            expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeDisabled();
+            fireEvent.keyDown(dialog, { key: "Escape" });
+            expect(dialog).toBeInTheDocument();
+
+            release();
+            await screen.findByRole("alert", { name: "Drafts processed" });
+            expect(processed()).toEqual([6, 3, 5]);
+        },
+        SLOW,
+    );
+
+    it(
+        "sends nothing when cancelled",
+        async () => {
+            list = drafts();
+            renderList();
+            const dialog = await openBatch(3);
+            userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+            await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+            expect(processed()).toEqual([]);
         },
         SLOW,
     );

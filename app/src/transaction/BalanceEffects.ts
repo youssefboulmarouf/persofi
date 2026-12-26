@@ -23,9 +23,12 @@ export type LatestBalances = ReadonlyMap<number, Prisma.Decimal | null>;
 const NON_CREDIT = [AccountTypeEnum.DEBIT, AccountTypeEnum.CASH, AccountTypeEnum.SAVING];
 const CREDIT_ONLY = [AccountTypeEnum.CREDIT];
 
+/** The UTC calendar day, as the back-dating rule compares it. */
+const dayText = (date: Date): string => date.toISOString().slice(0, 10);
+
 export function assertNotBackdated(
     transactionDate: Date,
-    accountId: number,
+    accountName: string,
     latestBalanceDate: Date,
 ): void {
     const transactionDay = Date.UTC(
@@ -41,13 +44,9 @@ export function assertNotBackdated(
     if (transactionDay < latestBalanceDay) {
         throw new PostingRuleError(
             PostingErrorCode.BACKDATED_TRANSACTION,
-            "Transaction date " +
-                transactionDate.toISOString() +
-                " is before the latest balance date " +
-                latestBalanceDate.toISOString() +
-                " for account [id=" +
-                accountId +
-                "]",
+            `${dayText(transactionDate)} is before the last processed transaction on ` +
+                `${accountName} (${dayText(latestBalanceDate)}). Transactions on an account must ` +
+                `be processed in date order. Use today's date and put the real date in the notes.`,
             409,
         );
     }

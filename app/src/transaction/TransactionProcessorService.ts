@@ -38,7 +38,9 @@ export class TransactionProcessorService extends BaseService {
 
         const effects = computeBalanceEffects(transaction, accounts, latestBalances);
         for (const [accountId, latestDate] of latestBalanceDates) {
-            assertNotBackdated(transaction.getDate(), accountId, latestDate);
+            // computeBalanceEffects has already rejected an account that isn't loaded.
+            const name = accounts.get(accountId)!.getName();
+            assertNotBackdated(transaction.getDate(), name, latestDate);
         }
 
         for (const effect of effects) {

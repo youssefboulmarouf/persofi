@@ -296,6 +296,12 @@ describe("Balance – append-only pattern", () => {
 
     it("rejects back-dated processing without writing a balance or marking the transaction", async () => {
         const olderDate = new Date("2020-01-01T00:00:00.000Z");
+        const latest = await prisma.balance.findFirstOrThrow({
+            where: { accountId },
+            orderBy: { id: "desc" },
+        });
+        const account = await prisma.account.findUniqueOrThrow({ where: { id: accountId } });
+        const balancesBefore = await prisma.balance.count({ where: { accountId } });
         const createRes = await request(app)
             .post("/api/transactions")
             .send(
@@ -309,13 +315,62 @@ describe("Balance – append-only pattern", () => {
 
         const processRes = await request(app).post(`/api/transactions/${txId}/process`);
         expect(processRes.status).toBe(409);
-        expect(processRes.body.message).toMatch(/before the latest balance date/i);
+        expect(processRes.body.code).toBe("BACKDATED_TRANSACTION");
+        // Plain words (R1-22): the account's name and the days, no ids or timestamps.
+        expect(processRes.body.message).toBe(
+            `2020-01-01 is before the last processed transaction on ${account.name} ` +
+                `(${latest.date.toISOString().slice(0, 10)}). Transactions on an account must be ` +
+                "processed in date order. Use today's date and put the real date in the notes.",
+        );
+        expect(await prisma.balance.count({ where: { accountId } })).toBe(balancesBefore);
         expect(await prisma.balance.count({ where: { transactionId: txId } })).toBe(0);
         expect(
             (await prisma.transaction.findUniqueOrThrow({ where: { id: txId } })).processed,
         ).toBe(false);
 
         await prisma.transaction.delete({ where: { id: txId } });
+    });
+
+    it("posts drafts entered out of date order when they are processed oldest first (R1-22)", async () => {
+        const account = await createAccount("Out-of-order drafts", "Debit");
+        const init = await initBalance(account.id, 1000);
+        // Pinned: every date below is after the starting balance.
+        await prisma.balance.updateMany({
+            where: { transactionId: init.id },
+            data: { date: new Date("2030-01-01T00:00:00.000Z") },
+        });
+        const draft = async (day: string, total: number) =>
+            (
+                await request(app)
+                    .post("/api/transactions")
+                    .send(
+                        expenseBody(account.id, {
+                            date: `${day}T00:00:00.000Z`,
+                            subtotal: total,
+                            grandTotal: total,
+                        }),
+                    )
+            ).body.id as number;
+        const groceries = await draft("2030-01-12", 100);
+        const gym = await draft("2030-01-05", 30);
+
+        for (const id of [gym, groceries]) {
+            const res = await request(app)
+                .post(`/api/transactions/${id}/process`)
+                .set("Idempotency-Key", `r1-22-${id}`);
+            expect(res.status).toBe(201);
+        }
+
+        const rows = await prisma.balance.findMany({
+            where: { accountId: account.id },
+            orderBy: { id: "asc" },
+        });
+        expect(rows.map((b) => [b.date.toISOString().slice(0, 10), Number(b.amount)])).toEqual([
+            ["2030-01-01", 1000],
+            ["2030-01-05", 970],
+            ["2030-01-12", 870],
+        ]);
+        await purgeAccount(account.id);
     });
 
     it("processes date-only transactions on the same day in deterministic balance-id order", async () => {

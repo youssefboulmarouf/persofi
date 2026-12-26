@@ -1,5 +1,5 @@
 import { FC, useMemo, useRef, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link as RouterLink, useLocation, useNavigate } from "react-router-dom";
 import Breadcrumb from "../common/Breadcrumb";
 import { Alert, Button, Card, CardContent, Grid } from "@mui/material";
 import { Stack } from "@mui/system";
@@ -9,6 +9,9 @@ import { TransactionJson } from "../../model/PersofiModels";
 import { useTransactions, useProcessTransaction } from "../../hooks/useTransactions";
 import TransactionsFilter from "./TransactionsFilter";
 import { TransactionsList } from "./TransactionsList";
+import { BatchResult, ProcessDraftsDialog } from "./ProcessDraftsDialog";
+import { DraftBatch, planDraftBatch } from "./draftBatch";
+import { todayLocal } from "./workspace/quickExpense";
 import { DeleteDraftDialog } from "./workspace/DeleteDraftDialog";
 import { DeletedState } from "./workspace/workspaceSave";
 import { getFirstDayOfCurrentMonth } from "../common/Utilities";
@@ -36,6 +39,10 @@ export const Transactions: FC = () => {
     // second click landing before React re-renders the disabled buttons.
     const [processingId, setProcessingId] = useState<number | null>(null);
     const processing = useRef(false);
+    // "Process all drafts" (R1-22): the confirmed plan while its dialog is open, then its result.
+    const [batch, setBatch] = useState<DraftBatch | null>(null);
+    const [batchResult, setBatchResult] = useState<BatchResult | null>(null);
+    const batchKeys = useRef(new Map<number, string>());
 
     const { data: transactionsData, isLoading: isTransactionsLoading } = useTransactions();
     const transactions = transactionsData || [];
@@ -53,14 +60,23 @@ export const Transactions: FC = () => {
         [transactions, filters],
     );
 
+    // Every draft, whatever the filters show: a hidden older one would be blocked by a later one.
+    const readyDrafts = planDraftBatch(transactions, todayLocal()).ready.length;
+    const openBatch = () => {
+        setBatchResult(null);
+        setProcessFailure(null);
+        setBatch(planDraftBatch(transactions, todayLocal()));
+    };
+
     const processTransaction = async (tx: TransactionJson) => {
         // One at a time: the buttons are disabled and the note above the list says which one runs.
         if (processing.current) return;
         processing.current = true;
         setProcessingId(tx.id);
         setProcessFailure(null);
+        setBatchResult(null);
         try {
-            await processTx(tx);
+            await processTx({ transaction: tx });
         } catch (error) {
             const reason = error instanceof Error ? error.message : String(error);
             setProcessFailure(`Transaction #${tx.id} was not processed: ${reason}`);
@@ -86,6 +102,16 @@ export const Transactions: FC = () => {
                         >
                             <TransactionsFilter filters={filters} setFilters={setFilters} />
                             <Stack direction="row" spacing={1} alignItems="center">
+                                {readyDrafts > 0 && (
+                                    <Button
+                                        variant="outlined"
+                                        onClick={openBatch}
+                                        disabled={processingId !== null}
+                                        sx={{ whiteSpace: "nowrap" }}
+                                    >
+                                        Process all drafts ({readyDrafts})
+                                    </Button>
+                                )}
                                 <TableCallToActionButton
                                     fullwidth={false}
                                     callToActionText="New Transaction"
@@ -112,6 +138,40 @@ export const Transactions: FC = () => {
                                 onClose={() => setProcessFailure(null)}
                             >
                                 {processFailure}
+                            </Alert>
+                        )}
+                        {batchResult && !batchResult.failure && (
+                            <Alert
+                                severity="success"
+                                sx={{ mt: 2 }}
+                                aria-label="Drafts processed"
+                                onClose={() => setBatchResult(null)}
+                            >
+                                {batchResult.processed === 1
+                                    ? "1 draft processed."
+                                    : `${batchResult.processed} drafts processed.`}
+                            </Alert>
+                        )}
+                        {batchResult?.failure && (
+                            <Alert
+                                severity="error"
+                                sx={{ mt: 2 }}
+                                aria-label="Batch stopped"
+                                action={
+                                    <Button
+                                        color="inherit"
+                                        component={RouterLink}
+                                        to={`/transactions/${batchResult.failure.id}`}
+                                        sx={{ whiteSpace: "nowrap" }}
+                                    >
+                                        Open #{batchResult.failure.id}
+                                    </Button>
+                                }
+                            >
+                                {batchResult.processed} of {batchResult.total} drafts processed.
+                                Stopped at #{batchResult.failure.id}: {batchResult.failure.reason}
+                                {batchResult.failure.uncertain &&
+                                    ` Draft #${batchResult.failure.id} isn't counted, but it may have been processed.`}
                             </Alert>
                         )}
                         {hiddenDrafts > 0 && filters.status !== "processed" && (
@@ -153,6 +213,19 @@ export const Transactions: FC = () => {
                     </CardContent>
                 </Card>
             </Grid>
+
+            {batch && (
+                <ProcessDraftsDialog
+                    batch={batch}
+                    accounts={accounts}
+                    keys={batchKeys.current}
+                    onClose={() => setBatch(null)}
+                    onFinished={(result) => {
+                        setBatch(null);
+                        setBatchResult(result);
+                    }}
+                />
+            )}
 
             <DeleteDraftDialog
                 draft={deleting}

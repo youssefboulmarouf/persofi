@@ -18,10 +18,13 @@ import {
     idempotentRequest,
     IdempotentRequest,
     recordIdempotency,
+    sameContents,
 } from "./Idempotency";
 
 // Processed transactions are immutable: update, delete and re-process all answer with this code.
 const TRANSACTION_PROCESSED = "TRANSACTION_PROCESSED";
+// The stored draft is not the one the client confirmed (R1-22).
+const TRANSACTION_CHANGED = "TRANSACTION_CHANGED";
 
 export interface WriteResult {
     transaction: TransactionJson;
@@ -102,16 +105,25 @@ export class TransactionService extends BaseService {
         );
     }
 
-    /** Processes a stored draft. */
+    /**
+     * Processes a stored draft. With `expected`, the draft as the user saw it, a draft edited
+     * since then is rejected instead of posting something the user never confirmed.
+     */
     async processTransaction(
         transactionId: number,
         key: string | null = null,
+        expected: TransactionJson | null = null,
     ): Promise<WriteResult> {
+        BadRequestError.throwIf(
+            expected !== null && expected.getId() !== transactionId,
+            `Transaction id mismatch`,
+            "expected.id",
+        );
         return this.write(
-            key === null ? null : idempotentRequest(key, "PROCESS", transactionId, null),
+            key === null ? null : idempotentRequest(key, "PROCESS", transactionId, expected),
             (tx) => lockForPosting(tx, { transactionId }),
             async (tx) => {
-                await this.postStored(tx, transactionId);
+                await this.postStored(tx, transactionId, expected);
                 return transactionId;
             },
         );
@@ -303,13 +315,24 @@ export class TransactionService extends BaseService {
      * Posts a stored draft: validate, check refund limits, claim it, apply balance effects.
      * The caller holds the lockForPosting locks for it (its row, any original, its accounts).
      */
-    private async postStored(tx: DbClient, transactionId: number): Promise<void> {
+    private async postStored(
+        tx: DbClient,
+        transactionId: number,
+        expected: TransactionJson | null = null,
+    ): Promise<void> {
         const stored = await tx.transaction.findUniqueOrThrow({
             where: { id: transactionId },
             include: { items: true },
         });
         const transaction = TransactionJson.from(stored, "stored");
         if (!stored.processed) {
+            // Read under the draft's row lock, so it can't change between this check and posting.
+            ConflictError.throwIf(
+                expected !== null && !sameContents(expected, transaction),
+                "This draft was changed after you last saw it, so it was not processed. " +
+                    "Check it, then process it again.",
+                TRANSACTION_CHANGED,
+            );
             // Stored drafts may predate current rules or come from a restore; never trust them.
             TransactionValidator.validate(transaction);
             // Authoritative refund check: lockForPosting holds the original expense's row lock.

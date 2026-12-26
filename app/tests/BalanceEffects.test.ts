@@ -296,7 +296,7 @@ describe("Shared rules", () => {
             () =>
                 assertNotBackdated(
                     new Date("2026-09-27T23:59:00.000Z"),
-                    PAY_ID,
+                    "Checking",
                     new Date("2026-09-28T00:00:00.000Z"),
                 ),
             PostingErrorCode.BACKDATED_TRANSACTION,
@@ -308,7 +308,7 @@ describe("Shared rules", () => {
         expect(() =>
             assertNotBackdated(
                 new Date("2026-09-28T00:00:00.000Z"),
-                PAY_ID,
+                "Checking",
                 new Date("2026-09-28T14:32:00.000Z"),
             ),
         ).not.toThrow();

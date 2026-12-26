@@ -79,7 +79,10 @@ router.post(
         // Optional here: posting a stored draft is already single-shot (a second call is a 409);
         // a key lets a client retry and get the result instead.
         const key = idempotencyKey(req, false);
-        respond(res, await transactionService.processTransaction(routeId(req), key), 201);
+        // Optional too: the draft as the client showed it, so an edit made since is caught.
+        const expected =
+            req.body?.expected === undefined ? null : TransactionJson.from(req.body.expected);
+        respond(res, await transactionService.processTransaction(routeId(req), key, expected), 201);
     }),
 );
 

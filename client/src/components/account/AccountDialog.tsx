@@ -153,7 +153,7 @@ export const AccountDialog: FC<AccountDialogProps> = ({
                     });
 
                     if (newTransaction != undefined) {
-                        await processTransaction(newTransaction);
+                        await processTransaction({ transaction: newTransaction });
                     }
                 }
             } else {

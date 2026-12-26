@@ -294,3 +294,81 @@ describe("double processing with a forced overlap", () => {
         expect(await prisma.idempotencyRecord.findUnique({ where: { key } })).toBeNull();
     });
 });
+
+describe("processing the draft the user confirmed (R1-22)", () => {
+    const processAs = (id: number, expected: object, key: string) =>
+        request(app)
+            .post(`/api/transactions/${id}/process`)
+            .set(HEADER, key)
+            .send({ expected })
+            .then((r) => r);
+    const shown = async (id: number) => (await request(app).get(`/api/transactions/${id}`)).body;
+
+    it("posts an unchanged draft with items, and replays the same key", async () => {
+        const id = await draft(10, { items: twoItems });
+        const expected = await shown(id);
+        const key = newKey("confirmed");
+        expect((await processAs(id, expected, key)).status).toBe(201);
+        const before = await counts();
+        expect((await processAs(id, expected, key)).status).toBe(200);
+        expect(await counts()).toEqual(before);
+    });
+
+    it.each([
+        ["amount", { subtotal: 12, grandTotal: 12 }],
+        ["date", { date: "2031-01-01T00:00:00.000Z" }],
+        ["items", { items: [twoItems[0], { ...twoItems[1], description: "swapped" }] }],
+    ])("rejects a draft whose %s changed, and doesn't consume the key", async (_field, edit) => {
+        const id = await draft(10, { items: twoItems });
+        const expected = await shown(id);
+        const edited = await request(app)
+            .put(`/api/transactions/${id}`)
+            .send({ ...expenseBody(10, { items: twoItems, ...edit }), id });
+        expect(edited.status).toBe(200);
+        const before = await counts();
+        const balance = await latest();
+        const key = newKey("changed");
+
+        const res = await processAs(id, expected, key);
+        expect(res.status).toBe(409);
+        expect(res.body.code).toBe("TRANSACTION_CHANGED");
+        expect((await stored(id)).processed).toBe(false);
+        expect(await counts()).toEqual(before);
+        expect(await latest()).toBe(balance);
+        expect(await prisma.idempotencyRecord.findUnique({ where: { key } })).toBeNull();
+    });
+
+    it("rejects a draft whose edit commits while the process request waits for it", async () => {
+        const id = await draft(10);
+        const expected = await shown(id);
+        const balance = await latest();
+        const key = newKey("overlap");
+        let waiting!: Promise<request.Response>;
+        await prisma.$transaction(
+            async (tx) => {
+                await tx.transaction.update({
+                    where: { id },
+                    data: { subtotal: 99, grandTotal: 99 },
+                });
+                waiting = processAs(id, expected, key);
+                await waitForLockWait("Transaction");
+            },
+            { timeout: 10000 },
+        );
+
+        const res = await waiting;
+        expect(res.status).toBe(409);
+        expect(res.body.code).toBe("TRANSACTION_CHANGED");
+        expect((await stored(id)).processed).toBe(false);
+        expect(await prisma.balance.count({ where: { transactionId: id } })).toBe(0);
+        expect(await latest()).toBe(balance);
+    });
+
+    it("rejects an expected draft with another id", async () => {
+        const id = await draft(10);
+        const res = await processAs(id, { ...(await shown(id)), id: id + 1 }, newKey("other-id"));
+        expect(res.status).toBe(400);
+        expect(res.body.field).toBe("expected.id");
+        expect((await stored(id)).processed).toBe(false);
+    });
+});

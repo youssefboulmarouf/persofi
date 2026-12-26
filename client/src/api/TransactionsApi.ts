@@ -55,19 +55,48 @@ export const deleteTransaction = async (transactionJson: TransactionJson): Promi
     }
 };
 
-/** Processes a stored draft; answers with the stored, now processed, transaction. */
-export const processTransaction = async (
-    transactionJson: TransactionJson,
-): Promise<TransactionJson> => {
-    const res = await fetch(
-        `${process.env.REACT_APP_API_BASE_URL}/api/transactions/${transactionJson.id}/process`,
-        {
-            method: "POST",
-        },
-    );
+/**
+ * Processes a stored draft; answers with the stored, now processed, transaction. The server
+ * compares `transaction` with what is stored and refuses (409 TRANSACTION_CHANGED) if the draft
+ * was edited since it was shown. With a `key`, repeating a request whose answer was lost returns
+ * the processed transaction instead of a 409.
+ */
+export const processTransaction = async ({
+    transaction,
+    key,
+}: {
+    transaction: TransactionJson;
+    key?: string;
+}): Promise<TransactionJson> => {
+    let res: Response;
+    try {
+        res = await fetch(
+            `${process.env.REACT_APP_API_BASE_URL}/api/transactions/${transaction.id}/process`,
+            {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    ...(key ? { "Idempotency-Key": key } : {}),
+                },
+                body: JSON.stringify({ expected: transaction }),
+            },
+        );
+    } catch {
+        throw new ApiError(
+            "The server didn't answer. Check the connection and try again: a transaction is never processed twice.",
+            0,
+            "NETWORK",
+            null,
+        );
+    }
     if (!res.ok) {
-        console.log(res);
-        throw await apiError(res, "Failed to process transaction");
+        const body = await res.json().catch(() => null);
+        throw new ApiError(
+            body?.message ?? `The server answered ${res.status}.`,
+            res.status,
+            body?.code ?? "UNKNOWN",
+            body?.field ?? null,
+        );
     }
     return res.json();
 };
