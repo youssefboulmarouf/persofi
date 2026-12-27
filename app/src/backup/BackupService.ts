@@ -15,6 +15,9 @@ export interface BackupData {
     productVariantBrands: any[];
     transactions: any[];
     transactionItems: any[];
+    /** Absent from backups made before R1-23; they restore with none. */
+    recurringPayments?: any[];
+    recurringPaymentOccurrences?: any[];
 }
 
 export class BackupService extends BaseService {
@@ -37,6 +40,8 @@ export class BackupService extends BaseService {
             productVariantBrands,
             transactions,
             transactionItems,
+            recurringPayments,
+            recurringPaymentOccurrences,
         ] = await Promise.all([
             this.prisma.account.findMany(),
             this.prisma.balance.findMany(),
@@ -49,6 +54,8 @@ export class BackupService extends BaseService {
             this.prisma.productVariantBrand.findMany(),
             this.prisma.transaction.findMany({ include: { items: false } }),
             this.prisma.transactionItem.findMany(),
+            this.prisma.recurringPayment.findMany(),
+            this.prisma.recurringPaymentOccurrence.findMany(),
         ]);
 
         return {
@@ -65,6 +72,8 @@ export class BackupService extends BaseService {
             productVariantBrands,
             transactions,
             transactionItems,
+            recurringPayments,
+            recurringPaymentOccurrences,
         };
     }
 
@@ -79,6 +88,8 @@ export class BackupService extends BaseService {
         // Delete in child-first order (FK constraints). Idempotency records are operational data,
         // not part of the backup: they point at transaction ids that the restore replaces.
         await this.prisma.idempotencyRecord.deleteMany();
+        await this.prisma.recurringPaymentOccurrence.deleteMany();
+        await this.prisma.recurringPayment.deleteMany();
         await this.prisma.transactionItem.deleteMany();
         await this.prisma.balance.deleteMany();
         await this.prisma.transaction.deleteMany();
@@ -110,6 +121,12 @@ export class BackupService extends BaseService {
         if (data.transactionItems?.length)
             await this.prisma.transactionItem.createMany({ data: data.transactionItems });
         if (data.balances?.length) await this.prisma.balance.createMany({ data: data.balances });
+        if (data.recurringPayments?.length)
+            await this.prisma.recurringPayment.createMany({ data: data.recurringPayments });
+        if (data.recurringPaymentOccurrences?.length)
+            await this.prisma.recurringPaymentOccurrence.createMany({
+                data: data.recurringPaymentOccurrences,
+            });
 
         this.logger.log("Restore complete");
     }

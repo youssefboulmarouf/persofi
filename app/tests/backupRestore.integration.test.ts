@@ -84,3 +84,48 @@ it("restores an export unchanged, without idempotency records", async () => {
         (await prisma.transaction.findUniqueOrThrow({ where: { id: keyed.body.id } })).processed,
     ).toBe(true);
 });
+
+it("round-trips recurring payments, and restores a backup made before they existed (R1-23)", async () => {
+    const created = await request(app).post("/api/recurring-payments").send({
+        name: "Backed up membership",
+        amount: 9.99,
+        dayOfMonth: 31,
+        startMonth: "2031-01",
+        payAccountId: accountId,
+        notes: "note",
+    });
+    expect(created.status).toBe(201);
+    const id = created.body.id;
+    const today = "2031-02-28";
+    const listed = await request(app).get("/api/recurring-payments/due").query({ today });
+    const { revision } = listed.body[0];
+    const added = await request(app)
+        .post("/api/recurring-payments/due/drafts")
+        .set("Idempotency-Key", `backup-recurring-${Date.now()}`)
+        .send({
+            today,
+            payments: [{ recurringPaymentId: id, month: "2031-01", amount: 9.99, revision }],
+        });
+    expect(added.status).toBe(201);
+    const skipped = await request(app)
+        .put(`/api/recurring-payments/${id}/skips/2031-02`)
+        .send({ today });
+    expect(skipped.status).toBe(204);
+
+    const exported = (await request(app).get("/api/backup")).body;
+    expect(exported.recurringPayments).toHaveLength(1);
+    expect(exported.recurringPaymentOccurrences).toHaveLength(2);
+    expect((await request(app).post("/api/backup/restore").send(exported)).status).toBe(200);
+    const reexported = (await request(app).get("/api/backup")).body;
+    expect(withoutTimestamp(reexported)).toEqual(withoutTimestamp(exported));
+
+    const { recurringPayments, recurringPaymentOccurrences, ...older } = exported;
+    expect(recurringPayments && recurringPaymentOccurrences).toBeTruthy();
+    expect((await request(app).post("/api/backup/restore").send(older)).status).toBe(200);
+    const afterOlder = (await request(app).get("/api/backup")).body;
+    expect(withoutTimestamp(afterOlder)).toEqual({
+        ...withoutTimestamp(older),
+        recurringPayments: [],
+        recurringPaymentOccurrences: [],
+    });
+});

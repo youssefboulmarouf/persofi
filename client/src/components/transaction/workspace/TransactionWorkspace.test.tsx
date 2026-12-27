@@ -366,6 +366,7 @@ describe("entry points from the list", () => {
                         onDelete={jest.fn()}
                         processTransaction={jest.fn()}
                         processingId={null}
+                        processBlocked={null}
                         isLoading={false}
                     />
                     <Location />

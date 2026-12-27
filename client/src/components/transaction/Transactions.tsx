@@ -16,6 +16,17 @@ import { DeleteDraftDialog } from "./workspace/DeleteDraftDialog";
 import { DeletedState } from "./workspace/workspaceSave";
 import { getFirstDayOfCurrentMonth } from "../common/Utilities";
 import { TransactionFilters, filterTransactions } from "./transactionFilters";
+import { DuePayments } from "../recurring/DuePayments";
+import { useQueryClient } from "@tanstack/react-query";
+import { transactionKeys } from "../../hooks/transactionCache";
+import {
+    ADDING_BLOCKS_PROCESSING,
+    beginPosting,
+    usePostingActivity,
+    whyNotProcess,
+    whyNotProcessNow,
+} from "../../hooks/postingActivity";
+import { UnconfirmedDrafts } from "../recurring/UnconfirmedDrafts";
 import { useAccounts } from "../../hooks/useAccounts";
 import { useProducts } from "../../hooks/useProducts";
 
@@ -47,6 +58,9 @@ export const Transactions: FC = () => {
     const { data: transactionsData, isLoading: isTransactionsLoading } = useTransactions();
     const transactions = transactionsData || [];
     const { mutateAsync: processTx } = useProcessTransaction();
+    const queryClient = useQueryClient();
+    const activity = usePostingActivity();
+    const processBlocked = whyNotProcess(activity);
 
     const { data: accountsData } = useAccounts();
     const accounts = accountsData || [];
@@ -65,22 +79,30 @@ export const Transactions: FC = () => {
     const openBatch = () => {
         setBatchResult(null);
         setProcessFailure(null);
-        setBatch(planDraftBatch(transactions, todayLocal()));
+        // From the cache: drafts added a moment ago may not have been rendered yet.
+        const latest = queryClient.getQueryData<TransactionJson[]>(transactionKeys.list);
+        setBatch(planDraftBatch(latest ?? transactions, todayLocal()));
     };
 
     const processTransaction = async (tx: TransactionJson) => {
         // One at a time: the buttons are disabled and the note above the list says which one runs.
         if (processing.current) return;
-        processing.current = true;
-        setProcessingId(tx.id);
         setProcessFailure(null);
         setBatchResult(null);
+        const end = beginPosting(queryClient, "processing");
+        if (!end) {
+            setProcessFailure(whyNotProcessNow(queryClient));
+            return;
+        }
+        processing.current = true;
+        setProcessingId(tx.id);
         try {
             await processTx({ transaction: tx });
         } catch (error) {
             const reason = error instanceof Error ? error.message : String(error);
             setProcessFailure(`Transaction #${tx.id} was not processed: ${reason}`);
         } finally {
+            end();
             processing.current = false;
             setProcessingId(null);
         }
@@ -89,6 +111,7 @@ export const Transactions: FC = () => {
     return (
         <>
             <Breadcrumb title="Transactions" items={bCrumb} />
+            <DuePayments />
             <Grid container mt={3}>
                 <Card
                     sx={{ padding: 0, borderColor: (theme) => theme.palette.divider }}
@@ -106,7 +129,7 @@ export const Transactions: FC = () => {
                                     <Button
                                         variant="outlined"
                                         onClick={openBatch}
-                                        disabled={processingId !== null}
+                                        disabled={processingId !== null || processBlocked !== null}
                                         sx={{ whiteSpace: "nowrap" }}
                                     >
                                         Process all drafts ({readyDrafts})
@@ -122,6 +145,16 @@ export const Transactions: FC = () => {
                         {deletedId !== null && (
                             <Alert severity="success" sx={{ mt: 2 }} aria-label="Deleted">
                                 Draft #{deletedId} deleted.
+                            </Alert>
+                        )}
+                        <UnconfirmedDrafts />
+                        {activity === "adding" && (
+                            <Alert
+                                severity="info"
+                                sx={{ mt: 2 }}
+                                aria-label="Adding recurring payments"
+                            >
+                                {ADDING_BLOCKS_PROCESSING}
                             </Alert>
                         )}
                         {processingId !== null && (
@@ -208,6 +241,7 @@ export const Transactions: FC = () => {
                                 isLoading={isTransactionsLoading}
                                 processTransaction={processTransaction}
                                 processingId={processingId}
+                                processBlocked={processBlocked}
                             />
                         </Box>
                     </CardContent>

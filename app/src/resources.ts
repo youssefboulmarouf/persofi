@@ -8,6 +8,7 @@ import StoreResource from "./store/StoreResource";
 import TransactionResource from "./transaction/TransactionResource";
 import BrandResource from "./brand/BrandResource";
 import BalanceResource from "./balance/BalanceResource";
+import RecurringPaymentResource from "./recurring-payment/RecurringPaymentResource";
 import BackupResource from "./backup/BackupResource";
 
 const router = express.Router();
@@ -25,6 +26,7 @@ router.use("/products", ProductResource);
 router.use("/variants", ProductVariantResource);
 router.use("/stores", StoreResource);
 router.use("/transactions", TransactionResource);
+router.use("/recurring-payments", RecurringPaymentResource);
 router.use("/backup", BackupResource);
 
 export default router;

@@ -12,7 +12,7 @@ export const IDEMPOTENCY_HEADER = "Idempotency-Key";
 export const IDEMPOTENCY_KEY_REUSED = "IDEMPOTENCY_KEY_REUSED";
 
 export type IdempotentOperation =
-    "CREATE" | "UPDATE" | "PROCESS" | "CREATE_PROCESS" | "UPDATE_PROCESS";
+    "CREATE" | "UPDATE" | "PROCESS" | "CREATE_PROCESS" | "UPDATE_PROCESS" | "ADD_RECURRING";
 
 export interface IdempotentRequest {
     key: string;
@@ -60,11 +60,19 @@ export function idempotentRequest(
     targetId: number | null,
     transaction: TransactionJson | null,
 ): IdempotentRequest {
-    const canonical = stableStringify({
-        operation,
+    return keyedRequest(key, operation, {
         targetId,
         transaction: transaction && canonicalTransaction(transaction),
     });
+}
+
+/** The same for any validated, normalized contents (recurring payments, R1-23-F7). */
+export function keyedRequest(
+    key: string,
+    operation: IdempotentOperation,
+    contents: Record<string, unknown>,
+): IdempotentRequest {
+    const canonical = stableStringify({ operation, ...contents });
     return {
         key,
         operation,

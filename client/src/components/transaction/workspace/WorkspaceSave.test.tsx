@@ -2,6 +2,8 @@ import { act, configure, fireEvent, render, screen, waitFor, within } from "@tes
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { beginPosting, holdUntilLoaded, setUnansweredAdd } from "../../../hooks/postingActivity";
+import { transactionKeys } from "../../../hooks/transactionCache";
 import { TransactionWorkspace } from "./TransactionWorkspace";
 import {
     AccountTypeEnum,
@@ -167,6 +169,101 @@ async function newExpense(totalText = "12") {
     userEvent.type(payAccount, "{enter}");
     userEvent.type(total(), totalText);
 }
+
+describe("while recurring payments are being added (R1-23-F1)", () => {
+    it(
+        "refuses Save & Process with the reason, keeps the form, and works when that ends",
+        async () => {
+            await newExpense("12");
+            const end = beginPosting(queryClient, "adding")!;
+            fireEvent.click(button("Save & Process"));
+            expect(await screen.findByRole("alert", { name: "Save failed" })).toHaveTextContent(
+                "Recurring payments are being added as drafts.",
+            );
+            expect(writes).toEqual([]);
+            expect(total()).toHaveValue("12");
+
+            end();
+            fireEvent.click(button("Save & Process"));
+            await waitFor(() => expect(writes).toHaveLength(1));
+        },
+        SLOW,
+    );
+
+    it(
+        "still saves a draft, which changes no balance",
+        async () => {
+            await newExpense("12");
+            beginPosting(queryClient, "adding");
+            fireEvent.click(button("Save Draft"));
+            await waitFor(() => expect(writes).toHaveLength(1));
+        },
+        SLOW,
+    );
+});
+
+describe("while added drafts are unconfirmed (R1-23-F5, F7)", () => {
+    it(
+        "refuses Save & Process while an add is unanswered, and can settle it here",
+        async () => {
+            await newExpense("12");
+            const request = { today: "2026-12-26", payments: [] };
+            act(() => setUnansweredAdd(queryClient, { request, key: "lost-add" }));
+            await screen.findByRole("alert", { name: "Add not confirmed" });
+            fireEvent.click(button("Save & Process"));
+            expect(await screen.findByRole("alert", { name: "Save failed" })).toHaveTextContent(
+                "Try that again before processing.",
+            );
+            expect(writes).toEqual([]);
+
+            reply = () => json(200, []);
+            fireEvent.click(button("Try again"));
+            await screen.findByRole("alert", { name: "Recurring payments settled" });
+            expect(screen.queryByRole("alert", { name: "Save failed" })).toBeNull();
+            expect(writes).toMatchObject([
+                { path: "/api/recurring-payments/due/drafts", key: "lost-add", body: request },
+            ]);
+            expect(total()).toHaveValue("12");
+            reply = (write) => storeIt(write);
+            fireEvent.click(button("Save & Process"));
+            await waitFor(() => expect(writes).toHaveLength(2));
+        },
+        SLOW,
+    );
+
+    it(
+        "refuses Save & Process until a refresh succeeds; a saved draft doesn't end it",
+        async () => {
+            await newExpense("12");
+            queryClient.setQueryData(transactionKeys.list, []);
+            act(() => holdUntilLoaded(queryClient, transactionKeys.list));
+            const warning = { name: "Transactions need a refresh" };
+            await screen.findByRole("alert", warning);
+            fireEvent.click(button("Save & Process"));
+            expect(await screen.findByRole("alert", { name: "Save failed" })).toHaveTextContent(
+                "Refresh the transactions before processing.",
+            );
+            expect(writes).toEqual([]);
+            expect(total()).toHaveValue("12");
+
+            // Puts the draft into the cached list, which is still the old one.
+            fireEvent.click(button("Save Draft"));
+            await waitFor(() => expect(location()).toHaveTextContent("/transactions/90"));
+            await screen.findByRole("alert", warning);
+            fireEvent.click(await screen.findByRole("button", { name: "Save & Process" }));
+            await screen.findByRole("alert", { name: "Save failed" });
+            expect(writes.map((write) => write.path)).toEqual(["/api/transactions"]);
+
+            fireEvent.click(button("Refresh transactions"));
+            await waitFor(() => expect(screen.queryByRole("alert", warning)).toBeNull());
+            expect(screen.queryByRole("alert", { name: "Save failed" })).toBeNull();
+            fireEvent.click(button("Save & Process"));
+            await waitFor(() => expect(writes).toHaveLength(2));
+            expect(writes[1].path).toBe("/api/transactions/90/process");
+        },
+        SLOW,
+    );
+});
 
 describe("new transactions", () => {
     it(

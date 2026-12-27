@@ -122,3 +122,34 @@ export type TransactionItemJson = {
     categoryId: number | null;
     brandId: number | null;
 };
+
+/** A monthly expense, e.g. a membership (R1-23). Months are YYYY-MM. */
+export type RecurringPaymentJson = {
+    id: number;
+    name: string;
+    amount: number;
+    dayOfMonth: number;
+    startMonth: string;
+    active: boolean;
+    payAccountId: number;
+    storeId: number | null;
+    personId: number | null;
+    categoryId: number | null;
+    notes: string | null;
+    skippedMonths: string[];
+};
+
+/** One month of a recurring payment that is neither added nor skipped. */
+export type DuePaymentJson = {
+    recurringPaymentId: number;
+    month: string;
+    /** The charge date, YYYY-MM-DD. */
+    date: string;
+    name: string;
+    amount: number;
+    payAccountId: number;
+    accountName: string;
+    accountActive: boolean;
+    /** Identifies the settings listed; sent back when adding. */
+    revision: string;
+};

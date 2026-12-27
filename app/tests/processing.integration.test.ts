@@ -4,6 +4,7 @@
 import request from "supertest";
 import { app } from "../src/index";
 import { PrismaClient } from "@prisma/client";
+import { deleteAccounts, latestBalance } from "./support/balances";
 
 const prisma = new PrismaClient();
 
@@ -33,17 +34,6 @@ async function initBalance(accountId: number, amount: number) {
         data: { amount, date: new Date(), accountId, transactionId: tx.id },
     });
     return tx;
-}
-
-async function purgeAccount(id: number) {
-    await prisma.balance.deleteMany({ where: { accountId: id } });
-    await prisma.transactionItem.deleteMany({
-        where: { transaction: { OR: [{ payAccountId: id }, { counterpartyAccountId: id }] } },
-    });
-    await prisma.transaction.deleteMany({
-        where: { OR: [{ payAccountId: id }, { counterpartyAccountId: id }] },
-    });
-    await prisma.account.delete({ where: { id } }).catch(() => {});
 }
 
 function expenseBody(payAccountId: number, overrides: object = {}) {
@@ -88,16 +78,12 @@ describe("Transactions – REFUND processing", () => {
     });
 
     afterAll(async () => {
-        await purgeAccount(debitId);
-        await purgeAccount(creditId);
+        await deleteAccounts(prisma, debitId, creditId);
     });
 
     it("processes REFUND on Debit account → balance increases", async () => {
-        const balanceBefore = await prisma.balance.findFirst({
-            where: { accountId: debitId },
-            orderBy: { date: "desc" },
-        });
-        const amountBefore = Number(balanceBefore!.amount);
+        const balanceBefore = await latestBalance(prisma, debitId);
+        const amountBefore = Number(balanceBefore.amount);
 
         const createRes = await request(app).post("/api/transactions").send({
             date: new Date().toISOString(),
@@ -121,11 +107,9 @@ describe("Transactions – REFUND processing", () => {
         const processRes = await request(app).post(`/api/transactions/${txId}/process`);
         expect(processRes.status).toBe(201);
 
-        const balanceAfter = await prisma.balance.findFirst({
-            where: { accountId: debitId },
-            orderBy: { date: "desc" },
-        });
-        expect(Number(balanceAfter!.amount)).toBe(amountBefore + 10);
+        const balanceAfter = await latestBalance(prisma, debitId);
+        expect(balanceAfter.transactionId).toBe(txId);
+        expect(Number(balanceAfter.amount)).toBe(amountBefore + 10);
 
         await prisma.balance.deleteMany({ where: { transactionId: txId } });
         await prisma.transaction.delete({ where: { id: txId } });
@@ -138,11 +122,8 @@ describe("Transactions – REFUND processing", () => {
             .send(expenseBody(creditId, { subtotal: 30, grandTotal: 30 }));
         await request(app).post(`/api/transactions/${expRes.body.id}/process`);
 
-        const balanceBefore = await prisma.balance.findFirst({
-            where: { accountId: creditId },
-            orderBy: { date: "desc" },
-        });
-        const amountBefore = Number(balanceBefore!.amount);
+        const balanceBefore = await latestBalance(prisma, creditId);
+        const amountBefore = Number(balanceBefore.amount);
 
         const createRes = await request(app).post("/api/transactions").send({
             date: new Date().toISOString(),
@@ -166,11 +147,9 @@ describe("Transactions – REFUND processing", () => {
         const processRes = await request(app).post(`/api/transactions/${txId}/process`);
         expect(processRes.status).toBe(201);
 
-        const balanceAfter = await prisma.balance.findFirst({
-            where: { accountId: creditId },
-            orderBy: { date: "desc" },
-        });
-        expect(Number(balanceAfter!.amount)).toBe(amountBefore - 15);
+        const balanceAfter = await latestBalance(prisma, creditId);
+        expect(balanceAfter.transactionId).toBe(txId);
+        expect(Number(balanceAfter.amount)).toBe(amountBefore - 15);
 
         // cleanup expense + refund
         await prisma.balance.deleteMany({
@@ -197,8 +176,7 @@ describe("Transactions – INIT_BALANCE processing", () => {
     });
 
     afterAll(async () => {
-        await purgeAccount(freshAccountId);
-        await purgeAccount(preInitAccountId);
+        await deleteAccounts(prisma, freshAccountId, preInitAccountId);
     });
 
     it("processes INIT_BALANCE on account with no prior balance → creates first balance row", async () => {
@@ -273,7 +251,7 @@ describe("Balance – append-only pattern", () => {
     });
 
     afterAll(async () => {
-        await purgeAccount(accountId);
+        await deleteAccounts(prisma, accountId);
     });
 
     it("each processed transaction creates a new Balance row (never updates)", async () => {
@@ -370,7 +348,7 @@ describe("Balance – append-only pattern", () => {
             ["2030-01-05", 970],
             ["2030-01-12", 870],
         ]);
-        await purgeAccount(account.id);
+        await deleteAccounts(prisma, account.id);
     });
 
     it("processes date-only transactions on the same day in deterministic balance-id order", async () => {
@@ -436,7 +414,7 @@ describe("Transaction Items – persistence and lifecycle", () => {
     });
 
     afterAll(async () => {
-        await purgeAccount(accountId);
+        await deleteAccounts(prisma, accountId);
     });
 
     it("creates an EXPENSE with items and items are persisted with correct transactionId", async () => {

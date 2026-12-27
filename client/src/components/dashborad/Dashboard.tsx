@@ -18,6 +18,7 @@ import {
     useWeekdayHourHeatmap,
     useTransactionSizeHistogram,
 } from "./DashboardSelectors";
+import { DuePayments } from "../recurring/DuePayments";
 import { useAccounts } from "../../hooks/useAccounts";
 import { useTransactions } from "../../hooks/useTransactions";
 import { useBalances } from "../../hooks/useBalances";
@@ -264,6 +265,8 @@ export const Dashboard: FC = () => {
                 <Typography variant="h4">Dashboard</Typography>
                 <DashboardFilter filters={filters} setFilters={setFilters} />
             </Stack>
+
+            <DuePayments linkToTransactions />
 
             <Box sx={{ borderBottom: 1, borderColor: "divider", mb: 3 }}>
                 <Tabs value={activeTab} onChange={handleTabChange} aria-label="dashboard tabs">

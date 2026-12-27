@@ -20,6 +20,11 @@ export const transactionMenuItems: Menu[] = [
         title: "Transactions",
         href: "/transactions",
     },
+    {
+        id: uniqueId(),
+        title: "Recurring payments",
+        href: "/recurring-payments",
+    },
 ];
 
 export const financeMenuItems: Menu[] = [

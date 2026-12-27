@@ -1,6 +1,7 @@
 import request from "supertest";
 import { app } from "../src/index";
 import { PrismaClient } from "@prisma/client";
+import { deleteAccounts, latestBalance } from "./support/balances";
 
 const prisma = new PrismaClient();
 
@@ -38,18 +39,6 @@ async function initBalance(accountId: number, amount: number) {
     return tx;
 }
 
-async function cleanupAccount(id: number) {
-    // Delete balances → transactions → account
-    await prisma.balance.deleteMany({ where: { accountId: id } });
-    await prisma.transactionItem.deleteMany({
-        where: { transaction: { OR: [{ payAccountId: id }, { counterpartyAccountId: id }] } },
-    });
-    await prisma.transaction.deleteMany({
-        where: { OR: [{ payAccountId: id }, { counterpartyAccountId: id }] },
-    });
-    await prisma.account.delete({ where: { id } });
-}
-
 // ─── Tests ────────────────────────────────────────────────────────────────
 
 describe("Accounts API", () => {
@@ -70,7 +59,7 @@ describe("Accounts API", () => {
         expect(res.status).toBe(201);
         expect(res.body.name).toBe("API Test Account");
 
-        await cleanupAccount(res.body.id);
+        await deleteAccounts(prisma, res.body.id);
     });
 
     it("GET /api/accounts/:id → returns 404 for unknown id", async () => {
@@ -91,7 +80,7 @@ describe("Accounts API", () => {
             });
 
         expect(res.status).toBe(400);
-        await cleanupAccount(acc.id);
+        await deleteAccounts(prisma, acc.id);
     });
 });
 
@@ -102,7 +91,7 @@ describe("Transactions API – List order (R1-18)", () => {
         accountId = (await createDebitAccount("Order Test")).id;
     });
     afterAll(async () => {
-        await cleanupAccount(accountId);
+        await deleteAccounts(prisma, accountId);
     });
 
     const draft = (date: string, notes: string) =>
@@ -150,7 +139,7 @@ describe("Transactions API – Create", () => {
     });
 
     afterAll(async () => {
-        await cleanupAccount(debitAccountId);
+        await deleteAccounts(prisma, debitAccountId);
     });
 
     it("POST /api/transactions → creates valid EXPENSE and returns 201", async () => {
@@ -235,8 +224,7 @@ describe("Transactions API – Process", () => {
     });
 
     afterAll(async () => {
-        await cleanupAccount(debitAccountId);
-        await cleanupAccount(creditAccountId);
+        await deleteAccounts(prisma, debitAccountId, creditAccountId);
     });
 
     it("processes EXPENSE on Debit → balance decreases", async () => {
@@ -265,11 +253,9 @@ describe("Transactions API – Process", () => {
         expect(processRes.status).toBe(201);
 
         // Check balance decreased from 500 to 445
-        const balances = await prisma.balance.findMany({
-            where: { accountId: debitAccountId },
-            orderBy: { date: "desc" },
-        });
-        expect(Number(balances[0].amount)).toBe(445);
+        const balance = await latestBalance(prisma, debitAccountId);
+        expect(balance.transactionId).toBe(txId);
+        expect(Number(balance.amount)).toBe(445);
 
         // Cleanup
         await prisma.balance.deleteMany({ where: { transactionId: txId } });
@@ -299,11 +285,9 @@ describe("Transactions API – Process", () => {
         const processRes = await request(app).post(`/api/transactions/${txId}/process`);
         expect(processRes.status).toBe(201);
 
-        const balances = await prisma.balance.findMany({
-            where: { accountId: creditAccountId },
-            orderBy: { date: "desc" },
-        });
-        expect(Number(balances[0].amount)).toBe(120); // 100 + 20
+        const balance = await latestBalance(prisma, creditAccountId);
+        expect(balance.transactionId).toBe(txId);
+        expect(Number(balance.amount)).toBe(120); // 100 + 20
 
         // Cleanup
         await prisma.balance.deleteMany({ where: { transactionId: txId } });
@@ -357,7 +341,7 @@ describe("Transactions API – Update & Delete", () => {
     });
 
     afterAll(async () => {
-        await cleanupAccount(debitAccountId);
+        await deleteAccounts(prisma, debitAccountId);
     });
 
     it("PUT /api/transactions/:id → updates successfully", async () => {
@@ -531,9 +515,7 @@ describe("Transactions – INCOME processing", () => {
     });
 
     afterAll(async () => {
-        await prisma.balance.deleteMany({ where: { accountId: savingAccountId } });
-        await prisma.transaction.deleteMany({ where: { counterpartyAccountId: savingAccountId } });
-        await prisma.account.delete({ where: { id: savingAccountId } });
+        await deleteAccounts(prisma, savingAccountId);
     });
 
     it("processes INCOME on Saving → balance increases", async () => {
@@ -559,11 +541,9 @@ describe("Transactions – INCOME processing", () => {
         const processRes = await request(app).post(`/api/transactions/${txId}/process`);
         expect(processRes.status).toBe(201);
 
-        const balances = await prisma.balance.findMany({
-            where: { accountId: savingAccountId },
-            orderBy: { date: "desc" },
-        });
-        expect(Number(balances[0].amount)).toBe(500); // 200 + 300
+        const balance = await latestBalance(prisma, savingAccountId);
+        expect(balance.transactionId).toBe(txId);
+        expect(Number(balance.amount)).toBe(500); // 200 + 300
 
         await prisma.balance.deleteMany({ where: { transactionId: txId } });
         await prisma.transaction.delete({ where: { id: txId } });
@@ -600,7 +580,7 @@ describe("Transactions – INCOME processing", () => {
         ).toBe(false);
 
         await prisma.transaction.delete({ where: { id: txId } });
-        await cleanupAccount(creditAcc.id);
+        await deleteAccounts(prisma, creditAcc.id);
     });
 });
 
@@ -618,8 +598,7 @@ describe("Transactions – TRANSFER processing", () => {
     });
 
     afterAll(async () => {
-        await cleanupAccount(fromAccountId);
-        await cleanupAccount(toAccountId);
+        await deleteAccounts(prisma, fromAccountId, toAccountId);
     });
 
     it("processes TRANSFER → from decreases, to increases", async () => {
@@ -645,17 +624,13 @@ describe("Transactions – TRANSFER processing", () => {
         const processRes = await request(app).post(`/api/transactions/${txId}/process`);
         expect(processRes.status).toBe(201);
 
-        const fromBalances = await prisma.balance.findMany({
-            where: { accountId: fromAccountId },
-            orderBy: { date: "desc" },
-        });
-        const toBalances = await prisma.balance.findMany({
-            where: { accountId: toAccountId },
-            orderBy: { date: "desc" },
-        });
+        const fromBalance = await latestBalance(prisma, fromAccountId);
+        const toBalance = await latestBalance(prisma, toAccountId);
 
-        expect(Number(fromBalances[0].amount)).toBe(800); // 1000 - 200
-        expect(Number(toBalances[0].amount)).toBe(700); // 500 + 200
+        expect(fromBalance.transactionId).toBe(txId);
+        expect(Number(fromBalance.amount)).toBe(800); // 1000 - 200
+        expect(toBalance.transactionId).toBe(txId);
+        expect(Number(toBalance.amount)).toBe(700); // 500 + 200
 
         await prisma.balance.deleteMany({ where: { transactionId: txId } });
         await prisma.transaction.delete({ where: { id: txId } });
@@ -676,8 +651,7 @@ describe("Transactions – CREDIT_PAYMENT processing", () => {
     });
 
     afterAll(async () => {
-        await cleanupAccount(debitAccountId);
-        await cleanupAccount(creditAccountId);
+        await deleteAccounts(prisma, debitAccountId, creditAccountId);
     });
 
     it("processes CREDIT_PAYMENT → debit decreases, credit balance decreases (debt paid)", async () => {
@@ -703,17 +677,13 @@ describe("Transactions – CREDIT_PAYMENT processing", () => {
         const processRes = await request(app).post(`/api/transactions/${txId}/process`);
         expect(processRes.status).toBe(201);
 
-        const debitBalances = await prisma.balance.findMany({
-            where: { accountId: debitAccountId },
-            orderBy: { date: "desc" },
-        });
-        const creditBalances = await prisma.balance.findMany({
-            where: { accountId: creditAccountId },
-            orderBy: { date: "desc" },
-        });
+        const debitBalance = await latestBalance(prisma, debitAccountId);
+        const creditBalance = await latestBalance(prisma, creditAccountId);
 
-        expect(Number(debitBalances[0].amount)).toBe(850); // 1000 - 150
-        expect(Number(creditBalances[0].amount)).toBe(150); // 300 - 150
+        expect(debitBalance.transactionId).toBe(txId);
+        expect(Number(debitBalance.amount)).toBe(850); // 1000 - 150
+        expect(creditBalance.transactionId).toBe(txId);
+        expect(Number(creditBalance.amount)).toBe(150); // 300 - 150
 
         await prisma.balance.deleteMany({ where: { transactionId: txId } });
         await prisma.transaction.delete({ where: { id: txId } });

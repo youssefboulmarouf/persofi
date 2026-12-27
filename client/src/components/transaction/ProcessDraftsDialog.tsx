@@ -14,6 +14,8 @@ import {
     TableHead,
     TableRow,
 } from "@mui/material";
+import { useQueryClient } from "@tanstack/react-query";
+import { beginPosting, whyNotProcessNow } from "../../hooks/postingActivity";
 import { AccountJson, TransactionJson } from "../../model/PersofiModels";
 import { ApiError, newIdempotencyKey } from "../../api/TransactionsApi";
 import {
@@ -65,6 +67,8 @@ export const ProcessDraftsDialog: FC<ProcessDraftsDialogProps> = ({
     const { mutateAsync: processTx } = useProcessTransaction();
     const refreshAfterFailure = useRefreshAfterFailure();
     const storedOutcome = useStoredOutcome();
+    const queryClient = useQueryClient();
+    const [blocked, setBlocked] = useState<string | null>(null);
     const { ready, future } = batch;
     /** Position of the draft being processed; null before the run. */
     const [current, setCurrent] = useState<number | null>(null);
@@ -81,7 +85,22 @@ export const ProcessDraftsDialog: FC<ProcessDraftsDialogProps> = ({
 
     const run = async () => {
         if (running.current) return; // The button reads "Processing…" while one runs.
+        // Held for the whole run, also between drafts, and on every page.
+        const end = beginPosting(queryClient, "processing");
+        if (!end) {
+            setBlocked(whyNotProcessNow(queryClient));
+            return;
+        }
         running.current = true;
+        setBlocked(null);
+        try {
+            await processAll();
+        } finally {
+            end();
+        }
+    };
+
+    const processAll = async () => {
         let processed = 0;
         let failure: BatchResult["failure"] = null;
         for (const draft of ready) {
@@ -173,6 +192,11 @@ export const ProcessDraftsDialog: FC<ProcessDraftsDialogProps> = ({
                     </TableBody>
                 </Table>
             </DialogContent>
+            {blocked && (
+                <Alert severity="warning" aria-label="Batch blocked" sx={{ mx: 3 }}>
+                    {blocked}
+                </Alert>
+            )}
             {isRunning && (
                 <Alert severity="info" aria-label="Batch progress" sx={{ mx: 3 }}>
                     Processing {current + 1} of {ready.length}: draft #{ready[current].id}…

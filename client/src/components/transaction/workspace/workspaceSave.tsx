@@ -1,8 +1,11 @@
 import { FC, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Stack, Typography } from "@mui/material";
 import { TransactionJson } from "../../../model/PersofiModels";
 import { ApiError, SaveMode, newIdempotencyKey } from "../../../api/TransactionsApi";
+import { beginPosting, usePostingActivity, whyNotProcessNow } from "../../../hooks/postingActivity";
+import { UnconfirmedDrafts } from "../../recurring/UnconfirmedDrafts";
 import { useSaveTransaction } from "../../../hooks/useTransactions";
 
 // Saving from the workspace (R1-17): Save Draft and Save & Process, one request each, with an
@@ -20,6 +23,9 @@ const FIELD_BY_CODE: Record<string, string> = {
     // The date is before an affected account's latest balance (posting matrix §7).
     BACKDATED_TRANSACTION: "date",
 };
+
+/** Refused here, before any request: recurring payments are being added or need a refresh. */
+const PROCESSING_HELD = "PROCESSING_HELD";
 
 /** Shown on the saved transaction's page after a workspace save. */
 export interface SavedState {
@@ -43,6 +49,7 @@ export interface DeletedState {
 export function useWorkspaceSave(draftId: number | null) {
     const navigate = useNavigate();
     const { mutateAsync } = useSaveTransaction();
+    const queryClient = useQueryClient();
     const busy = useRef(false);
     const submission = useRef<{ mode: SaveMode; key: string } | null>(null);
     const [savingMode, setSavingMode] = useState<SaveMode | null>(null);
@@ -57,6 +64,13 @@ export function useWorkspaceSave(draftId: number | null) {
     /** True when it saved (and is moving to the saved transaction). */
     const save = async (mode: SaveMode, transaction: TransactionJson): Promise<boolean> => {
         if (busy.current) return false;
+        // A draft changes no balance, so only processing waits for recurring payments being added.
+        const end = mode === "process" ? beginPosting(queryClient, "processing") : null;
+        if (mode === "process" && !end) {
+            const message = whyNotProcessNow(queryClient) ?? "Try again.";
+            setFailure({ message, field: null, code: PROCESSING_HELD });
+            return false;
+        }
         busy.current = true;
         setSavingMode(mode);
         setFailure(null);
@@ -94,6 +108,7 @@ export function useWorkspaceSave(draftId: number | null) {
             });
             return false;
         } finally {
+            end?.();
             busy.current = false;
             setSavingMode(null);
         }
@@ -102,13 +117,23 @@ export function useWorkspaceSave(draftId: number | null) {
     return { save, savingMode, failure, edited };
 }
 
-/** The server's reason for a failed save, above the buttons. The form keeps everything typed. */
-export const SaveFailureAlert: FC<{ failure: SaveFailure | null }> = ({ failure }) =>
-    failure ? (
-        <Alert severity="error" aria-label="Save failed">
-            {failure.message}
-        </Alert>
-    ) : null;
+/**
+ * Why a save failed, above the buttons. The form keeps everything typed. A save held off by
+ * recurring payments can be tried again once they are done, so that message then goes away.
+ */
+export const SaveFailureAlert: FC<{ failure: SaveFailure | null }> = ({ failure }) => {
+    const free = usePostingActivity() === null;
+    return (
+        <>
+            <UnconfirmedDrafts />
+            {failure && !(free && failure.code === PROCESSING_HELD) && (
+                <Alert severity="error" aria-label="Save failed">
+                    {failure.message}
+                </Alert>
+            )}
+        </>
+    );
+};
 
 interface SaveActionsProps {
     savingMode: SaveMode | null;

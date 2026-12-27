@@ -228,6 +228,12 @@ export class TransactionService extends BaseService {
         );
     }
 
+    /** Validates and inserts a draft inside the caller's runPosting transaction; returns its id. */
+    async createDraftIn(tx: DbClient, transaction: TransactionJson): Promise<number> {
+        TransactionValidator.validate(transaction);
+        return this.insertDraft(tx, transaction);
+    }
+
     private async insertDraft(db: DbClient, transaction: TransactionJson): Promise<number> {
         await assertTransactionReferencesExist(db, transaction);
         await assertRefundAllowed(db, transaction);

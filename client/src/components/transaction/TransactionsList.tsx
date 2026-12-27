@@ -38,6 +38,8 @@ interface TransactionsListProps {
     processTransaction: (tx: TransactionJson) => void;
     /** The draft being processed; while set, no other process can start. */
     processingId: number | null;
+    /** Why no draft can be processed right now, whichever it is; null when they can. */
+    processBlocked: string | null;
     isLoading: boolean;
 }
 
@@ -48,6 +50,7 @@ export const TransactionsList: React.FC<TransactionsListProps> = ({
     onDelete,
     processTransaction,
     processingId,
+    processBlocked,
     isLoading,
 }) => {
     const navigate = useNavigate();
@@ -213,13 +216,15 @@ export const TransactionsList: React.FC<TransactionsListProps> = ({
                                 {!tx.processed ? (
                                     <ProcessTransactionButton
                                         tooltipText={
-                                            processingId === null
-                                                ? "Process transaction"
-                                                : processingId === tx.id
-                                                  ? "Processing this transaction…"
-                                                  : `Wait: transaction #${processingId} is processing`
+                                            processBlocked !== null
+                                                ? processBlocked
+                                                : processingId === null
+                                                  ? "Process transaction"
+                                                  : processingId === tx.id
+                                                    ? "Processing this transaction…"
+                                                    : `Wait: transaction #${processingId} is processing`
                                         }
-                                        disable={processingId !== null}
+                                        disable={processingId !== null || processBlocked !== null}
                                         openDialogWithType={() => processTransaction(tx)}
                                     />
                                 ) : (

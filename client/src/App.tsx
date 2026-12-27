@@ -16,6 +16,7 @@ import { Brands } from "./components/brand/Brands";
 import { Products } from "./components/product/Products";
 import { Transactions } from "./components/transaction/Transactions";
 import { TransactionWorkspace } from "./components/transaction/workspace/TransactionWorkspace";
+import { RecurringPayments } from "./components/recurring/RecurringPayments";
 import { Settings } from "./components/settings/Settings";
 
 const PageWrapper = styled("div")(() => ({
@@ -70,6 +71,10 @@ const App: React.FC = () => {
                                         <Route
                                             path="/transactions/:id"
                                             element={<TransactionWorkspace />}
+                                        />
+                                        <Route
+                                            path="/recurring-payments"
+                                            element={<RecurringPayments />}
                                         />
                                         <Route path="/settings" element={<Settings />} />
                                     </Routes>

@@ -27,6 +27,8 @@ model Account {
 
   balances Balance[]
 
+  recurringPayments RecurringPayment[]
+
   @@index([accountType])
 }
 
@@ -51,7 +53,8 @@ model Store {
   url    String?
   active Boolean
 
-  transactions Transaction[]
+  transactions      Transaction[]
+  recurringPayments RecurringPayment[]
 
   @@unique([name])
 }
@@ -61,7 +64,8 @@ model Person {
   name   String
   active Boolean
 
-  transactions Transaction[]
+  transactions      Transaction[]
+  recurringPayments RecurringPayment[]
 }
 
 model Category {
@@ -74,8 +78,9 @@ model Category {
 
   children Category[] @relation("CategoryHierarchy")
 
-  products         Product[]
-  transactionItems TransactionItem[]
+  products          Product[]
+  transactionItems  TransactionItem[]
+  recurringPayments RecurringPayment[]
 }
 
 model Product {
@@ -177,6 +182,8 @@ model Transaction {
 
   idempotencyRecords IdempotencyRecord[]
 
+  recurringOccurrence RecurringPaymentOccurrence?
+
   @@index([date])
   @@index([storeId])
   @@index([personId])
@@ -208,6 +215,57 @@ model TransactionItem {
   @@index([variantId])
   @@index([categoryId])
   @@index([brandId])
+}
+
+// ---------------------------
+// Recurring monthly payments (R1-23)
+// ---------------------------
+
+// A monthly expense, e.g. a membership. Nothing posts on its own: due months are computed on
+// request and become drafts when the user adds them.
+model RecurringPayment {
+  id         Int     @id @default(autoincrement())
+  name       String  @db.VarChar(80)
+  amount     Decimal @db.Decimal(10, 2)
+  dayOfMonth Int // 1-31; falls on the last day of a shorter month
+  startMonth String  @db.Char(7) // YYYY-MM; earlier months never come due
+  active     Boolean @default(true)
+  notes      String? @db.VarChar(100)
+
+  payAccountId Int
+  payAccount   Account @relation(fields: [payAccountId], references: [id])
+
+  storeId Int?
+  store   Store? @relation(fields: [storeId], references: [id])
+
+  personId Int?
+  person   Person? @relation(fields: [personId], references: [id])
+
+  categoryId Int?
+  category   Category? @relation(fields: [categoryId], references: [id])
+
+  occurrences RecurringPaymentOccurrence[]
+
+  @@index([payAccountId])
+  @@index([storeId])
+  @@index([personId])
+  @@index([categoryId])
+}
+
+// A month that is settled: added as a transaction, or skipped. A month without a row is still
+// due. Deleting the draft deletes its row, so the month is due again.
+model RecurringPaymentOccurrence {
+  id     Int    @id @default(autoincrement())
+  month  String @db.Char(7) // YYYY-MM
+  status String @db.VarChar(16) // ADDED (with a transaction) or SKIPPED
+
+  recurringPaymentId Int
+  recurringPayment   RecurringPayment @relation(fields: [recurringPaymentId], references: [id], onDelete: Cascade)
+
+  transactionId Int?         @unique
+  transaction   Transaction? @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+
+  @@unique([recurringPaymentId, month])
 }
 
 // ---------------------------

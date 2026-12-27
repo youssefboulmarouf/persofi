@@ -787,7 +787,7 @@ Review fixes (2026-12-26):
 
 Verification (2026-12-26, after the review fixes): backend 431/431, client 219/219; lint (0 errors), typecheck, format and build pass in `app/` and `client/`. Eight rules were broken on purpose and the tests caught each one: the double-click guard, stopping at a failure, key reuse, same-day order, leaving out future drafts, the locked dialog, the refetch after a failure, and the back-dating rule. Six more were broken for the review fixes, also all caught, including comparing the draft before taking the lock instead of under it. Not checked in a real browser.
 
-### [ ] R1-23 — Recurring Monthly Payments (L)
+### [x] R1-23 — Recurring Monthly Payments (L)
 
 Depends on: R1-22, R1-07.
 
@@ -806,7 +806,7 @@ Depends on: R1-22, R1-07.
 
 **API** (`app/src/recurring-payment/`):
 - List, create, update and delete recurring payments; list due months; skip a month and undo a skip.
-- Add as drafts: takes the chosen payments, months and amounts, and creates all drafts and occurrences in **one database transaction**. If any month was already added or skipped, the whole request is a 409 with code `RECURRING_MONTH_RECORDED` and nothing is written.
+- Add as drafts: takes the chosen payments, months and amounts, and creates all drafts and occurrences in **one database transaction**. If any month was already added or skipped, the whole request is a 409 with code `RECURRING_MONTH_RECORDED` and nothing is written. An `Idempotency-Key` is required, so a request whose answer was lost can be repeated safely (F7).
 - Drafts go through the normal transaction validation and creation code. They are Expenses with tax 0 and the total equal to the amount.
 - With a category, the draft gets one item for the membership (name, quantity 1, full amount), because categories are stored on items. Without a category it gets no items.
 
@@ -820,16 +820,73 @@ Depends on: R1-22, R1-07.
 
 **Backup:** export and restore both new tables. A backup made before this task still restores, leaving them empty. Update the backup section in `docs/OPERATIONS.md`.
 
-Acceptance:
-- Due rules are unit-tested: missed months, start month, a charge date of today and tomorrow, day 31 in February (leap and non-leap) and in a 30-day month, a year boundary, pause and resume.
-- Adding three due months creates three drafts with the right dates and amounts, and no balance changes.
-- If one row in the request is invalid, no draft or occurrence is written.
-- Two overlapping requests for the same month create one draft; the other gets 409 `RECURRING_MONTH_RECORDED` (forced overlap, not only `Promise.all`).
-- Deleting an added draft makes its month due again. A skipped month stays away until the skip is undone.
-- The dashboard and the transactions page show the same due months, and adding or skipping on one updates the other.
-- Editing a recurring payment doesn't change drafts or transactions already created.
-- Backup → restore → backup is identical with both tables filled, and a pre-R1-23 backup restores.
-- End to end: a due membership older than a grocery draft on the same account is added, and **Process all drafts** posts both in date order.
+Acceptance (backend: `DueMonths.test.ts`, `recurringPayments.integration.test.ts`, `backupRestore.integration.test.ts`; client: `RecurringPayments.test.tsx`):
+- [x] Due rules are unit-tested: missed months, start month, a charge date of today and tomorrow, day 31 in February (leap and non-leap) and in a 30-day month, a year boundary, pause and resume. Tests: `DueMonths.test.ts`.
+- [x] Adding three due months creates three drafts with the right dates and amounts, and no balance changes. Test: "creates one draft a month…".
+- [x] If one row in the request is invalid, no draft or occurrence is written. Test: "writes nothing when one of the rows can't be added" (seven cases, each with its code).
+- [x] Two overlapping requests for the same month create one draft; the other gets 409 `RECURRING_MONTH_RECORDED`. Test: "creates one draft when a second request for the month arrives during the first" (forced overlap).
+- [x] Deleting an added draft makes its month due again. A skipped month stays away until the skip is undone. Tests: "makes the month due again when its draft is deleted", "hides a skipped month until the skip is undone"; client: "makes a month due again…", "undoes a skip".
+- [x] The dashboard and the transactions page show the same due months, and adding or skipping on one updates the other. Test: "shows the same payments on the dashboard…". Both use one component and one query.
+- [x] Editing a recurring payment doesn't change drafts or transactions already created. Test: "leaves created transactions alone when the payment is edited or deleted".
+- [x] Backup → restore → backup is identical with both tables filled, and a pre-R1-23 backup restores. Test: "round-trips recurring payments…".
+- [x] End to end: a due membership older than a grocery draft on the same account is added, and **Process all drafts** posts both in date order. Test: "posts a due membership before a later purchase already saved as a draft"; also done by script in Chrome.
+
+Decisions:
+- Two more refusals, both 409 with nothing written: `RECURRING_NOT_DUE` (paused or rescheduled since it was listed) and `RECURRING_ACCOUNT_INACTIVE`.
+- The draft's notes are the payment's name, followed by its notes when it has any, so it can be recognised in the list.
+- Deleting a store, person or category clears it on the recurring payment, as it does on transactions. An account with a recurring payment can't be deleted.
+
+Verification (2026-12-26): backend 479/479, client 232/232; lint (0 errors), typecheck, format and build pass in `app/` and `client/`. Nine rules were broken on purpose and the tests caught each one: the payment lock, the single database transaction, the due check, the short-month day, the double-click guard, the inactive account, and three cache refreshes (after a failed add, after any add, after a draft is deleted). Checked in headless Chrome at 1300 px and 390 px against a throwaway database: add a payment, skip and undo, add three drafts from the dashboard, process four drafts, balances in date order, no console errors.
+
+#### Review fixes (2026-12-26)
+
+**F1 — Processing can't overtake drafts being added.** Adding took effect on the server before the list showed the drafts, so a later transaction could be processed first and leave them back-dated. Adding and processing now exclude each other (`client/src/hooks/postingActivity.ts`). The state belongs to the query client, not a page, so moving to another page doesn't lose it, and it holds until the transactions list contains the new drafts. It covers this browser tab only.
+- [x] A delayed add holds off batch and single processing, and the new drafts are then processed oldest first. Test: "holds off batch and single processing until the new drafts are listed…".
+- [x] The same for a click in the same tick, and for Save & Process in the workspace (Save Draft still works). Tests: "refuses a click on Process in the same tick as the add", "refuses Save & Process with the reason…", "still saves a draft…".
+- [x] Processing holds off adding. Tests: "can't add while a transaction is processing…", "can't add at any point of a batch…", "refuses a click on Add in the same tick as a process…".
+- [x] A failed add gives the controls back and keeps the amounts. Test: "gives the controls back after a failed add…". When the outcome isn't known, see F5 and F7.
+- [x] Navigation doesn't bypass it. Tests: "keeps holding after moving from / and /panel…", "waits for a list that was never loaded…".
+
+**F5 and F7 — Processing stays held off until an add is settled** (second and third review). If the answer to an add was lost, processing was released once the transactions list loaded, or even when it didn't (F5). A loaded list proves nothing while the server is still working on the add: the older drafts can be stored just after (F7).
+
+Adding now needs an `Idempotency-Key`. The client keeps the request and its key, and repeats exactly that when the answer is lost: once at once, then with **Try again**. The server checks the key under the payments' row locks, so a repeat waits for the first attempt, then returns its drafts (200, `Idempotent-Replayed`) or decides itself. No migration: the drafts are found through the recorded months. After that the list must load too; if it can't, **Refresh transactions** or any later load ends the hold. Both warnings show on the dashboard, the transactions page and in the workspace, and Save Draft still works.
+
+What counts as settled: any answer from the server to the first attempt. For a repeat, any answer except `POSTING_CONFLICT` (a lock wait that ran out) and server errors, because the first attempt may still be running then.
+- [x] The first attempt is still running while the list already loads: processing stays held, the drafts are created once, then processed oldest first. Tests: "waits for a first attempt still running on the server, though the list already loads", "stays held when the repeat gives up waiting…"; backend, with forced overlap: "waits for a first attempt still running, and creates its drafts once".
+- [x] A repeat returns the same drafts and writes nothing; a refused add doesn't use up its key; the key can't be used for another request. Tests: "answers a repeat with the same drafts…", "lets a repeat succeed after a refusal…", "refuses the key for another request…", "writes nothing when another request takes the key meanwhile", "needs a key".
+- [x] The add must be answered and the list loaded, each with its own retry. Test: "holds until both the add is answered and the list is loaded…".
+- [x] The workspace refuses Save & Process and can settle it. Tests: "refuses Save & Process while an add is unanswered…", "refuses Save & Process until a refresh succeeds; a saved draft doesn't end it".
+- [x] Navigation doesn't bypass it. Test: "still holds after moving to another page and back…".
+- [x] Final refusals give the controls back; unknown outcomes don't. Tests: "after …, with the list out of reach" (six cases), "a repeat answered with …" (three cases), "says so when the repeat is refused…".
+
+**F2 — Stale selections are refused.** Each due row carries a `revision`, a hash of the settings that shape the draft (name, amount, day, account, store, person, category, notes). Adding sends it back, and the server compares it under the payment's row lock. A difference gives 409 `RECURRING_PAYMENT_CHANGED` and nothing is written; a missing one gives 400. No migration.
+- [x] A changed account, day or any other of those settings is refused, with an unchanged row in the same request, and transactions, items, balances, processed flags and occurrences stay the same. Test: "refuses the whole request when the … changed after listing" (eight cases).
+- [x] An unchanged payment with another amount is added. Test: "accepts an unchanged payment with another amount…".
+- [x] The comparison happens under the lock. Test: "refuses a change that commits while the request waits for the payment's row" (forced overlap).
+- [x] Recorded, not due and inactive account keep their codes. Test: "keeps the earlier answers…".
+- [x] The panel shows the reason and the new details, and keeps typed amounts. Test: "says so, shows the new details…".
+
+**F3 — Account changes reach the Due panel.** Updating an account now also refetches what is due, and nothing else besides the accounts.
+- [x] Deactivated, reactivated and renamed accounts show at once on both pages. Tests: "deactivated, reactivated and renamed accounts show at once on / and /transactions", "also when the change is made on another page".
+- [x] Unrelated queries aren't refetched. Test: "refetches only the accounts and what is due".
+
+**F4 — Unstable backend tests.** Not a posting bug. The tests looked up the latest balance by date only, and a starting balance and a posting made in the same millisecond tie, so MySQL could return either. In 300 rounds of the same setup, 136 tied and the date lookup was wrong in exactly those; the application's own rule (highest id) was never wrong. The foreign key errors came after a failed assertion: its transfer still had a balance on the other account when cleanup deleted the first account's transactions.
+- [x] `app/tests/support/balances.ts` looks up the latest balance by id and deletes accounts with everything that points at them. The expected amounts are unchanged, and the tests now also check that the balance belongs to the transaction just processed. `processing.integration.test.ts` had the same weakness and got the same fix.
+- [x] With ties forced, all the balance tests pass; with the date lookup back, seven fail but cleanup works; with the old cleanup back too, the foreign key errors return.
+- [x] Three consecutive full harness runs pass (491/491 each).
+
+Verification: backend 491/491 three times in a row and client 248/248, in a copy without the backup restore fix that was being made at the same time. One client test was added after that. With both together: backend 495/495, client 252/252, and lint (0 errors), typecheck, format and build pass in `app/` and `client/`. Seventeen client changes and five backend changes that each break one protection were all caught by a test. These fixes were not checked in a real browser.
+
+After F5, F6 (below) and F7: backend 533/533 three times in a row, client 269/269, and lint (0 errors), typecheck, format and build pass in both folders. For F7, eighteen client and six backend protections were broken on purpose, and a test caught each one. Not checked in a real browser either.
+
+Limits:
+- Leaving the page during an add loses that panel's typed amounts and its result message; the add itself still completes and is still protected.
+- Reloading the browser page forgets an add that isn't settled. If the server is still working on it at that moment, the reloaded list can miss its drafts.
+- As with Save Draft, deleting a transaction deletes its idempotency record. If the first draft of an add is deleted before a repeat, the repeat can create that draft again, or is refused when other months of the add are still recorded.
+- The panel doesn't show the store, person or category, so after a change to one of those the message points to the Recurring payments page.
+
+Found, not fixed here:
+- The dashboard re-renders in a loop until its data has loaded.
 
 ---
 

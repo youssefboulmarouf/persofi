@@ -1,5 +1,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { TransactionJson, TransactionTypeEnum } from "../model/PersofiModels";
+import { fetchTransactions } from "../api/TransactionsApi";
+import { holdUntilLoaded } from "./postingActivity";
 
 // Targeted cache updates after transaction writes (R1-19). Every write answers with the stored
 // transaction (the same shape as GET /api/transactions/:id), so the caches take the server's
@@ -9,6 +11,14 @@ export const transactionKeys = {
     list: ["transactions"] as const,
     detail: (id: number) => ["transactions", id] as const,
     refundable: (id: number) => ["transactions", id, "refundable"] as const,
+};
+
+export const recurringKeys = {
+    all: ["recurring-payments"] as const,
+    list: ["recurring-payments", "list"] as const,
+    /** Every day's due list, without the payments themselves. */
+    allDue: ["recurring-payments", "due"] as const,
+    due: (today: string) => ["recurring-payments", "due", today] as const,
 };
 
 const time = (t: TransactionJson) => new Date(t.date).getTime();
@@ -73,8 +83,35 @@ export async function rememberSaved(
     }
 }
 
+/**
+ * Loads the list again after drafts were, or may have been, created, and waits for it. Returns
+ * false when it couldn't be loaded: processing is then held off until it is (R1-23-F5), and the
+ * list is marked stale, so it is fetched when the server can be reached. It never waits for a
+ * connection to come back.
+ */
+export async function reloadAfterAdding(queryClient: QueryClient): Promise<boolean> {
+    // A fetch already under way may have been answered before the write.
+    await queryClient.cancelQueries({ queryKey: transactionKeys.list, exact: true });
+    try {
+        await queryClient.fetchQuery({
+            queryKey: transactionKeys.list,
+            queryFn: fetchTransactions,
+            networkMode: "always",
+            retry: false,
+            staleTime: 0,
+        });
+        return true;
+    } catch {
+        holdUntilLoaded(queryClient, transactionKeys.list);
+        queryClient.invalidateQueries({ queryKey: transactionKeys.list, exact: true });
+        return false;
+    }
+}
+
 /** After a delete (drafts only, so no balance changes): gone from the list, and not found. */
 export async function forgetDeleted(queryClient: QueryClient, id: number): Promise<void> {
     // fetchTransaction answers null for a missing transaction; the workspace shows "not found".
     await writeEntries(queryClient, id, null, (list) => list.filter((t) => t.id !== id));
+    // If it was added from a recurring payment, its month is due again (R1-23).
+    queryClient.invalidateQueries({ queryKey: recurringKeys.all });
 }
