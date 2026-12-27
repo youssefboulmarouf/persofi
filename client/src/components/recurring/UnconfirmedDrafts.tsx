@@ -2,6 +2,11 @@ import { FC, useState } from "react";
 import { Alert, Button } from "@mui/material";
 import { usePostingActivity } from "../../hooks/postingActivity";
 import { Confirmation, useConfirmDrafts } from "../../hooks/useRecurringPayments";
+import { ApiError } from "../../api/TransactionsApi";
+
+/** The add went through, but one of its drafts was deleted before it was confirmed (R1-23-F8). */
+const draftsDeleted = (error: Error | null) =>
+    error instanceof ApiError && error.code === "RECURRING_DRAFTS_DELETED";
 
 /**
  * Shown while an add of recurring payments isn't settled: its answer was lost (R1-23-F7), or the
@@ -24,16 +29,19 @@ export const UnconfirmedDrafts: FC = () => {
     const unanswered = state === "unanswered";
     if (!unanswered && state !== "unconfirmed") {
         if (!last?.done || (!last.drafts && !last.error)) return null;
+        const deleted = draftsDeleted(last.error);
         return (
             <Alert
-                severity={last.drafts ? "success" : "error"}
+                severity={last.drafts ? "success" : deleted ? "warning" : "error"}
                 aria-label="Recurring payments settled"
                 sx={{ mt: 2 }}
                 onClose={() => setLast(null)}
             >
                 {last.drafts
                     ? "The recurring payments are added as drafts."
-                    : `The recurring payments weren't added: ${last.error?.message}`}
+                    : deleted
+                      ? last.error?.message
+                      : `The recurring payments weren't added: ${last.error?.message}`}
             </Alert>
         );
     }

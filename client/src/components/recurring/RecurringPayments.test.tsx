@@ -963,6 +963,27 @@ describe("an add that can't be confirmed (R1-23-F5, F7)", () => {
     );
 
     it(
+        "doesn't claim nothing was added when a draft was deleted meanwhile (R1-23-F8)",
+        async () => {
+            await openWithGroceries();
+            onWrite = lost;
+            userEvent.click(addButton());
+            await unanswered();
+            const message = "These recurring payments were already added, but one was deleted.";
+            onWrite = () => json({ code: "RECURRING_DRAFTS_DELETED", message }, 409);
+            press("Try again");
+            const settled = await screen.findByRole("alert", {
+                name: "Recurring payments settled",
+            });
+            expect(settled).toHaveTextContent(message);
+            expect(settled).not.toHaveTextContent("weren't added");
+            expect(activity()).toHaveTextContent("none");
+            expect(await rowButton()).toBeEnabled();
+        },
+        SLOW,
+    );
+
+    it(
         "holds until both the add is answered and the list is loaded, then runs in date order",
         async () => {
             await openWithGroceries();

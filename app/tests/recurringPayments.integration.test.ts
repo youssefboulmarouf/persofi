@@ -568,6 +568,74 @@ describe("repeating an add whose answer was lost (R1-23-F7)", () => {
         });
     });
 
+    describe("after a draft of the add was deleted (R1-23-F8)", () => {
+        const remove = async (id: number) =>
+            expect((await request(app).delete(`/api/transactions/${id}`)).status).toBe(204);
+
+        async function expectRefused(payments: object[], key: string) {
+            const before = await counts();
+            const again = await send(payments, TODAY, key);
+            expect(again.status).toBe(409);
+            expect(again.body.code).toBe("RECURRING_DRAFTS_DELETED");
+            expect(await counts()).toEqual(before);
+        }
+
+        it("doesn't create the only draft again; a new key does", async () => {
+            const id = await create();
+            const payments = [await reviewed(id)];
+            const key = newKey();
+            const first = await send(payments, TODAY, key);
+            await remove(first.body[0].id);
+            await expectRefused(payments, key);
+            await expectRefused(payments, key);
+            expect(await due(id)).toContain("2031-01");
+
+            const wanted = await send(payments);
+            expect(wanted.status).toBe(201);
+            expect(wanted.body[0].id).not.toBe(first.body[0].id);
+            // Both adds keep their own answer.
+            await expectRefused(payments, key);
+        });
+
+        it.each([0, 1])("never answers with a replacement of draft %i", async (deleted) => {
+            const id = await create();
+            const payments = [await reviewed(id), await reviewed(id, "2031-02")];
+            const key = newKey();
+            const first = await send(payments, TODAY, key);
+            expect(first.status).toBe(201);
+            await remove(first.body[deleted].id);
+            await expectRefused(payments, key);
+
+            const newer = [{ ...payments[deleted], amount: 44 }];
+            const newerKey = newKey();
+            const replacement = await send(newer, TODAY, newerKey);
+            expect(replacement.status).toBe(201);
+            await expectRefused(payments, key);
+            // The later add replays as itself.
+            const again = await send(newer, TODAY, newerKey);
+            expect(again.status).toBe(200);
+            expect(again.body).toEqual(replacement.body);
+        });
+
+        it("still answers with the drafts when only the payment was deleted", async () => {
+            const id = await create();
+            const payments = [await reviewed(id)];
+            const key = newKey();
+            const first = await send(payments, TODAY, key);
+            expect((await request(app).delete(`${URL}/${id}`)).status).toBe(204);
+            const before = await counts();
+            const again = await send(payments, TODAY, key);
+            expect(again.status).toBe(200);
+            expect(again.body).toEqual(first.body);
+            expect(await counts()).toEqual(before);
+
+            const fresh = await send(payments);
+            expect(fresh.status).toBe(404);
+            expect(fresh.body.code).toBe("NOT_FOUND");
+            expect(await counts()).toEqual(before);
+        });
+    });
+
     it("needs a key", async () => {
         const payments = [await reviewed(await create())];
         const before = await counts();

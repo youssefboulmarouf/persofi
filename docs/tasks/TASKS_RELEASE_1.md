@@ -849,7 +849,7 @@ Verification (2026-12-26): backend 479/479, client 232/232; lint (0 errors), typ
 
 **F5 and F7 — Processing stays held off until an add is settled** (second and third review). If the answer to an add was lost, processing was released once the transactions list loaded, or even when it didn't (F5). A loaded list proves nothing while the server is still working on the add: the older drafts can be stored just after (F7).
 
-Adding now needs an `Idempotency-Key`. The client keeps the request and its key, and repeats exactly that when the answer is lost: once at once, then with **Try again**. The server checks the key under the payments' row locks, so a repeat waits for the first attempt, then returns its drafts (200, `Idempotent-Replayed`) or decides itself. No migration: the drafts are found through the recorded months. After that the list must load too; if it can't, **Refresh transactions** or any later load ends the hold. Both warnings show on the dashboard, the transactions page and in the workspace, and Save Draft still works.
+Adding now needs an `Idempotency-Key`. The client keeps the request and its key, and repeats exactly that when the answer is lost: once at once, then with **Try again**. The server checks the key under the payments' row locks, so a repeat waits for the first attempt, then returns its drafts (200, `Idempotent-Replayed`) or decides itself. After that the list must load too; if it can't, **Refresh transactions** or any later load ends the hold. Both warnings show on the dashboard, the transactions page and in the workspace, and Save Draft still works.
 
 What counts as settled: any answer from the server to the first attempt. For a repeat, any answer except `POSTING_CONFLICT` (a lock wait that ran out) and server errors, because the first attempt may still be running then.
 - [x] The first attempt is still running while the list already loads: processing stays held, the drafts are created once, then processed oldest first. Tests: "waits for a first attempt still running on the server, though the list already loads", "stays held when the repeat gives up waiting…"; backend, with forced overlap: "waits for a first attempt still running, and creates its drafts once".
@@ -858,6 +858,13 @@ What counts as settled: any answer from the server to the first attempt. For a r
 - [x] The workspace refuses Save & Process and can settle it. Tests: "refuses Save & Process while an add is unanswered…", "refuses Save & Process until a refresh succeeds; a saved draft doesn't end it".
 - [x] Navigation doesn't bypass it. Test: "still holds after moving to another page and back…".
 - [x] Final refusals give the controls back; unknown outcomes don't. Tests: "after …, with the list out of reach" (six cases), "a repeat answered with …" (three cases), "says so when the repeat is refused…".
+
+**F8 — A repeat answers with the original drafts or not at all** (fourth review). The key's record pointed at the first draft only. Deleting that draft deleted the record, so a repeat created it again; the other drafts were looked up by month, so a repeat could return one added later. The record now lists the ids of all the drafts and isn't tied to them (migration `20261226010000_keep_batch_idempotency_results`: one new column, and `transactionId` may be empty). If a draft of the add is gone, a repeat gets 409 `RECURRING_DRAFTS_DELETED` and writes nothing.
+- [x] An unchanged batch returns the same ids and writes nothing, also after the payment was changed or deleted. Tests: "answers a repeat with the same drafts and writes nothing", "still answers with the drafts when only the payment was deleted".
+- [x] A deleted draft isn't created again, and adding its month with a new key works. Test: "doesn't create the only draft again; a new key does".
+- [x] A replacement is never returned as the original. Test: "never answers with a replacement of draft …" (first and second draft).
+- [x] Transaction writes keep their behavior: their records still point at one transaction and go with it. Tests: "forgets a keyed draft's key when the draft is deleted", and the existing keyed-write tests, unchanged.
+- [x] The page doesn't claim nothing was added. Test: "doesn't claim nothing was added when a draft was deleted meanwhile".
 
 **F2 — Stale selections are refused.** Each due row carries a `revision`, a hash of the settings that shape the draft (name, amount, day, account, store, person, category, notes). Adding sends it back, and the server compares it under the payment's row lock. A difference gives 409 `RECURRING_PAYMENT_CHANGED` and nothing is written; a missing one gives 400. No migration.
 - [x] A changed account, day or any other of those settings is refused, with an unchanged row in the same request, and transactions, items, balances, processed flags and occurrences stay the same. Test: "refuses the whole request when the … changed after listing" (eight cases).
@@ -879,10 +886,11 @@ Verification: backend 491/491 three times in a row and client 248/248, in a copy
 
 After F5, F6 (below) and F7: backend 533/533 three times in a row, client 269/269, and lint (0 errors), typecheck, format and build pass in both folders. For F7, eighteen client and six backend protections were broken on purpose, and a test caught each one. Not checked in a real browser either.
 
+After F8: backend 538/538 in three runs at the same time, client 270/270, no schema drift after the migrations, and lint (0 errors), typecheck, format and build pass in both folders. Six backend protections and one client protection were broken on purpose, and a test caught each one. Not checked in a real browser either.
+
 Limits:
 - Leaving the page during an add loses that panel's typed amounts and its result message; the add itself still completes and is still protected.
 - Reloading the browser page forgets an add that isn't settled. If the server is still working on it at that moment, the reloaded list can miss its drafts.
-- As with Save Draft, deleting a transaction deletes its idempotency record. If the first draft of an add is deleted before a repeat, the repeat can create that draft again, or is refused when other months of the add are still recorded.
 - The panel doesn't show the store, person or category, so after a change to one of those the message points to the Recurring payments page.
 
 Found, not fixed here:

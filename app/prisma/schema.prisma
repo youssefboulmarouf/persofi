@@ -275,13 +275,16 @@ model RecurringPaymentOccurrence {
 // One row per Idempotency-Key that completed a write. Written in the same database transaction
 // as the write it records, so a failed write leaves no row and the key stays reusable.
 // Deleting the transaction (draft delete, backup restore) deletes its records.
+// A write that creates several transactions (R1-23-F8) lists their ids in transactionIds and
+// leaves transactionId empty: its record outlives them, so a repeat can't create them again.
 model IdempotencyRecord {
-  key           String      @id @db.VarChar(64)
-  operation     String      @db.VarChar(32)
-  requestHash   String      @db.Char(64)
-  transactionId Int
-  transaction   Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
-  createdAt     DateTime    @default(now())
+  key            String       @id @db.VarChar(64)
+  operation      String       @db.VarChar(32)
+  requestHash    String       @db.Char(64)
+  transactionId  Int?
+  transaction    Transaction? @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  transactionIds Json?
+  createdAt      DateTime     @default(now())
 
   @@index([transactionId])
 }

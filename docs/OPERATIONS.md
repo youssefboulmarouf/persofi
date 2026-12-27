@@ -138,6 +138,7 @@ Later additive migrations:
 
     app/prisma/migrations/20261112000000_add_idempotency_record/migration.sql   (R1-07: IdempotencyRecord table)
     app/prisma/migrations/20261226000000_add_recurring_payments/migration.sql   (R1-23: recurring payments and their months)
+    app/prisma/migrations/20261226010000_keep_batch_idempotency_results/migration.sql   (R1-23-F8: IdempotencyRecord can list several transactions)
 
 Never edit an applied migration. Create a new timestamped migration for every schema change and review generated SQL before applying it.
 

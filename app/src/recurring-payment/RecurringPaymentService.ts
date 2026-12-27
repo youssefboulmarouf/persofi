@@ -5,11 +5,11 @@ import BadRequestError from "../utilities/errors/BadRequestError";
 import ConflictError from "../utilities/errors/ConflictError";
 import NotFoundError from "../utilities/errors/NotFoundError";
 import {
-    findReplay,
+    findBatchReplay,
     IdempotencyRace,
     IdempotentRequest,
     keyedRequest,
-    recordIdempotency,
+    recordBatchIdempotency,
 } from "../transaction/Idempotency";
 import { runPosting } from "../transaction/PostingLocks";
 import { TransactionJson } from "../transaction/TransactionJson";
@@ -36,6 +36,8 @@ const NOT_DUE = "RECURRING_NOT_DUE";
 /** Its account, day or another setting changed since the client listed it. */
 const PAYMENT_CHANGED = "RECURRING_PAYMENT_CHANGED";
 const ACCOUNT_INACTIVE = "RECURRING_ACCOUNT_INACTIVE";
+/** A repeated add whose drafts are no longer all there. */
+const DRAFTS_DELETED = "RECURRING_DRAFTS_DELETED";
 
 export interface DueSelection {
     recurringPaymentId: number;
@@ -173,7 +175,8 @@ export class RecurringPaymentService extends BaseService {
      *
      * Repeating a request with its key waits on the same locks, so any answer about the months
      * means the first attempt has finished: its drafts are returned if it stored them, and
-     * otherwise this attempt decides.
+     * otherwise this attempt decides. If one of its drafts was deleted since, the repeat is
+     * refused: it neither creates that draft again nor returns one added later (R1-23-F8).
      */
     async addDrafts(
         selections: DueSelection[],
@@ -191,24 +194,35 @@ export class RecurringPaymentService extends BaseService {
         } catch (error) {
             if (!(error instanceof IdempotencyRace)) throw error;
             // Another request took the key meanwhile; rejects unless it was this same one.
-            if ((await findReplay(this.prisma, request)) === null) throw error;
-            outcome = { ids: await this.draftsOf(this.prisma, selections), replayed: true };
+            const ids = await findBatchReplay(this.prisma, request);
+            if (ids === null) throw error;
+            outcome = { ids, replayed: true };
         }
-        const transactions = await Promise.all(
-            outcome.ids.map((id) => this.transactionService.getById(id)),
-        );
-        return { transactions, replayed: outcome.replayed };
+        try {
+            const transactions = await Promise.all(
+                outcome.ids.map((id) => this.transactionService.getById(id)),
+            );
+            return { transactions, replayed: outcome.replayed };
+        } catch (error) {
+            ConflictError.throwIf(
+                error instanceof NotFoundError,
+                "These recurring payments were already added, but at least one of their drafts " +
+                    "was deleted since, so nothing was added again. A deleted month is due " +
+                    "again and can be added from the due list.",
+                DRAFTS_DELETED,
+            );
+            throw error;
+        }
     }
 
     private addOnce(selections: DueSelection[], today: string, request: IdempotentRequest) {
         return runPosting(async (tx) => {
-            const payments = await this.lock(
-                tx,
-                selections.map((s) => s.recurringPaymentId),
-            );
-            if ((await findReplay(tx, request)) !== null) {
-                return { ids: await this.draftsOf(tx, selections), replayed: true };
-            }
+            const wanted = selections.map((s) => s.recurringPaymentId);
+            const payments = await this.lockRows(tx, wanted);
+            const replay = await findBatchReplay(tx, request);
+            if (replay) return { ids: replay, replayed: true };
+            // Only now: deleting a payment keeps its drafts, so a repeat must still find them.
+            this.assertAllFound(wanted, payments);
             const accounts = new Map(
                 (
                     await tx.account.findMany({
@@ -240,25 +254,9 @@ export class RecurringPaymentService extends BaseService {
                 await this.record(tx, payment, { month, status: ADDED, transactionId });
                 created.push(transactionId);
             }
-            // The record holds one transaction; draftsOf finds them all by payment and month.
-            await recordIdempotency(tx, request, created[0]);
+            await recordBatchIdempotency(tx, request, created);
             return { ids: created, replayed: false };
         });
-    }
-
-    /** The transactions these months were added as, without any deleted since. */
-    private async draftsOf(db: DbClient, selections: DueSelection[]): Promise<number[]> {
-        const occurrences = await db.recurringPaymentOccurrence.findMany({
-            where: {
-                OR: selections.map(({ recurringPaymentId, month }) => ({
-                    recurringPaymentId,
-                    month,
-                })),
-                status: ADDED,
-            },
-            orderBy: { transactionId: "asc" },
-        });
-        return occurrences.flatMap(({ transactionId }) => transactionId ?? []);
     }
 
     async skip(id: number, month: string, today: string): Promise<void> {
@@ -281,18 +279,26 @@ export class RecurringPaymentService extends BaseService {
 
     /** Locks the payments in id order and returns them; 404 if one doesn't exist. */
     private async lock(tx: DbClient, wanted: number[]): Promise<Map<number, RecurringPayment>> {
+        const payments = await this.lockRows(tx, wanted);
+        this.assertAllFound(wanted, payments);
+        return payments;
+    }
+
+    private async lockRows(tx: DbClient, wanted: number[]): Promise<Map<number, RecurringPayment>> {
         const ids = [...new Set(wanted)].sort((a, b) => a - b);
         await tx.$queryRaw`
             SELECT id FROM RecurringPayment WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR UPDATE
         `;
         const rows = await tx.recurringPayment.findMany({ where: { id: { in: ids } } });
-        const payments = new Map(rows.map((row) => [row.id, row]));
-        const missing = ids.filter((id) => !payments.has(id));
+        return new Map(rows.map((row) => [row.id, row]));
+    }
+
+    private assertAllFound(wanted: number[], payments: Map<number, RecurringPayment>): void {
+        const missing = [...new Set(wanted)].filter((id) => !payments.has(id));
         NotFoundError.throwIf(
             missing.length > 0,
             `Recurring payment with [id:${missing.join(", ")}] not found`,
         );
-        return payments;
     }
 
     /** The month is still due: not recorded, and allowed by the schedule. */

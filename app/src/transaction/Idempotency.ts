@@ -95,6 +95,19 @@ export function sameContents(a: TransactionJson, b: TransactionJson): boolean {
  * key has either committed (and is visible under READ COMMITTED) or is still waiting.
  */
 export async function findReplay(db: DbClient, request: IdempotentRequest): Promise<number | null> {
+    return (await findRecord(db, request))?.transactionId ?? null;
+}
+
+/** The same for a write that created several transactions. Some may be deleted since. */
+export async function findBatchReplay(
+    db: DbClient,
+    request: IdempotentRequest,
+): Promise<number[] | null> {
+    const record = await findRecord(db, request);
+    return record && (record.transactionIds as number[]);
+}
+
+async function findRecord(db: DbClient, request: IdempotentRequest) {
     const record = await db.idempotencyRecord.findUnique({ where: { key: request.key } });
     if (!record) {
         return null;
@@ -104,7 +117,7 @@ export async function findReplay(db: DbClient, request: IdempotentRequest): Prom
         `${IDEMPOTENCY_HEADER} [${request.key}] was already used for a different request`,
         IDEMPOTENCY_KEY_REUSED,
     );
-    return record.transactionId;
+    return record;
 }
 
 /** Stores the completed request. Must run in the same database transaction as the write. */
@@ -113,13 +126,33 @@ export async function recordIdempotency(
     request: IdempotentRequest,
     transactionId: number,
 ): Promise<void> {
+    await createRecord(db, request, { transactionId });
+}
+
+/**
+ * The same for a write that created several transactions. The record isn't tied to them, so it
+ * stays when they are deleted and the key can't create them a second time (R1-23-F8).
+ */
+export async function recordBatchIdempotency(
+    db: DbClient,
+    request: IdempotentRequest,
+    transactionIds: number[],
+): Promise<void> {
+    await createRecord(db, request, { transactionIds });
+}
+
+async function createRecord(
+    db: DbClient,
+    request: IdempotentRequest,
+    result: { transactionId: number } | { transactionIds: number[] },
+): Promise<void> {
     try {
         await db.idempotencyRecord.create({
             data: {
                 key: request.key,
                 operation: request.operation,
                 requestHash: request.requestHash,
-                transactionId,
+                ...result,
             },
         });
     } catch (error) {

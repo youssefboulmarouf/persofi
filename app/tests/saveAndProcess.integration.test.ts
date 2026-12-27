@@ -274,6 +274,25 @@ describe("POST /api/transactions/process (create and process)", () => {
         expect(await storedDraft(first.body.id)).toEqual(stored);
     });
 
+    // Unlike an add of recurring payments (R1-23-F8), whose key outlives its drafts.
+    it("forgets a keyed draft's key when the draft is deleted", async () => {
+        const key = newKey("deleted");
+        const save = () =>
+            request(app).post("/api/transactions").set(HEADER, key).send(expenseBody(debit, 6));
+        const first = await save();
+        expect(first.status).toBe(201);
+        expect(await prisma.idempotencyRecord.findUniqueOrThrow({ where: { key } })).toMatchObject({
+            transactionId: first.body.id,
+            transactionIds: null,
+        });
+        const deleted = await request(app).delete(`/api/transactions/${first.body.id}`);
+        expect(deleted.status).toBe(204);
+        expect(await prisma.idempotencyRecord.findUnique({ where: { key } })).toBeNull();
+        const again = await save();
+        expect(again.status).toBe(201);
+        expect(again.body.id).not.toBe(first.body.id);
+    });
+
     it.each([
         ["a missing key", undefined, /required/],
         ["a 65-character key", "k".repeat(65), /1-64 characters/],
