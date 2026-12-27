@@ -8,6 +8,7 @@ import {
 import { FC, useEffect, useState } from "react";
 import { getActionButton } from "../common/Utilities";
 import {
+    Alert,
     Autocomplete,
     Dialog,
     DialogActions,
@@ -21,13 +22,8 @@ import LoadingComponent from "../common/LoadingComponent";
 import FormLabel from "../common/FormLabel";
 import Button from "@mui/material/Button";
 import { useAddAccount, useUpdateAccount, useDeleteAccount } from "../../hooks/useAccounts";
-import {
-    useTransactions,
-    useAddTransaction,
-    useDeleteTransaction,
-    useProcessTransaction,
-} from "../../hooks/useTransactions";
-import { useBalances, useDeleteBalance } from "../../hooks/useBalances";
+import { useAddTransaction, useProcessTransaction } from "../../hooks/useTransactions";
+import { ApiError } from "../../api/TransactionsApi";
 
 interface AccountDialogProps {
     selectedAccount: AccountJson;
@@ -48,20 +44,14 @@ export const AccountDialog: FC<AccountDialogProps> = ({
     const [accountCurrency, setAccountCurrency] = useState<CurrencyEnum | null>(null);
     const [isActive, setIsActive] = useState<boolean>(true);
     const [isLoading, setIsLoading] = useState<boolean>(false);
+    const [failure, setFailure] = useState<string | null>(null);
 
     const { mutateAsync: addAccount } = useAddAccount();
     const { mutateAsync: updateAccount } = useUpdateAccount();
     const { mutateAsync: deleteAccount } = useDeleteAccount();
 
-    const { data: transactionsData } = useTransactions();
-    const transactions = transactionsData || [];
     const { mutateAsync: addTransaction } = useAddTransaction();
-    const { mutateAsync: deleteTransaction } = useDeleteTransaction();
     const { mutateAsync: processTransaction } = useProcessTransaction();
-
-    const { data: balancesData } = useBalances();
-    const balances = balancesData || [];
-    const { mutateAsync: deleteBalance } = useDeleteBalance();
 
     useEffect(() => {
         setAccountName(selectedAccount.name);
@@ -69,6 +59,7 @@ export const AccountDialog: FC<AccountDialogProps> = ({
         setAccountType(selectedAccount.accountType);
         setAccountCurrency(selectedAccount.currency);
         setIsActive(selectedAccount.active ?? true);
+        setFailure(null);
     }, [selectedAccount, dialogType]);
 
     const emptyForm = () => {
@@ -77,30 +68,26 @@ export const AccountDialog: FC<AccountDialogProps> = ({
         setAccountType(AccountTypeEnum.CREDIT);
         setAccountCurrency(CurrencyEnum.CAD);
         setIsActive(true);
+        setFailure(null);
 
         closeDialog();
     };
 
     const handleSubmit = async () => {
         if (!accountName || !accountCurrency || !accountType) {
-            // show error
-            console.log(`Missing accountName, accountCurrency and/or accountType`);
+            setFailure("Enter the account's name, type and currency.");
             return;
         }
         setIsLoading(true);
+        setFailure(null);
 
         try {
             if (dialogType === ModalTypeEnum.DELETE) {
-                const accountTransactions = transactions.filter(
-                    (tr) =>
-                        tr.payAccountId == selectedAccount.id ||
-                        tr.counterpartyAccountId == selectedAccount.id,
-                );
-
-                if (accountTransactions.length > 1) {
-                    console.log(
-                        `Account with [id=${selectedAccount.id}] have ${accountTransactions.length} transactions, deactivate instead of delete`,
-                    );
+                try {
+                    await deleteAccount(selectedAccount);
+                } catch (err) {
+                    if (!(err instanceof ApiError) || err.code !== "ACCOUNT_IN_USE") throw err;
+                    // It has transactions, which must keep their account: deactivate it instead.
                     await updateAccount({
                         id: selectedAccount.id,
                         name: selectedAccount.name,
@@ -108,21 +95,6 @@ export const AccountDialog: FC<AccountDialogProps> = ({
                         active: false,
                         currency: selectedAccount.currency,
                     });
-                } else {
-                    if (accountTransactions.length === 1) {
-                        const accountBalance = balances.filter(
-                            (bl) =>
-                                bl.accountId === selectedAccount.id &&
-                                bl.transactionId === accountTransactions[0].id,
-                        );
-
-                        await Promise.all(
-                            accountBalance.map(async (ab) => await deleteBalance(ab)),
-                        );
-                        await deleteTransaction(accountTransactions[0]);
-                    }
-
-                    await deleteAccount(selectedAccount);
                 }
             } else if (dialogType === ModalTypeEnum.ADD) {
                 const newAccount = await addAccount({
@@ -167,7 +139,7 @@ export const AccountDialog: FC<AccountDialogProps> = ({
             }
             emptyForm();
         } catch (err) {
-            console.log(`Error while ${dialogType} account`, err);
+            setFailure(err instanceof Error ? err.message : String(err));
         } finally {
             setIsLoading(false);
         }
@@ -183,6 +155,11 @@ export const AccountDialog: FC<AccountDialogProps> = ({
                 {dialogType} Account: {selectedAccount.name}
             </DialogTitle>
             <DialogContent>
+                {failure && (
+                    <Alert severity="error" sx={{ mb: 2 }}>
+                        {failure}
+                    </Alert>
+                )}
                 {isLoading ? (
                     <LoadingComponent message="Loading Accounts..." />
                 ) : (

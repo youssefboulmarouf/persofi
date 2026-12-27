@@ -898,6 +898,16 @@ Found, not fixed here:
 - **F6: restore accepted an incomplete file** and could erase everything (a file with only `"version": 1`). Older than this task and fixed separately: see "Incomplete backups are refused" in `docs/OPERATIONS.md`. Tests: "incomplete backups (R1-23-F6)" in `backupRestore.integration.test.ts`.
 - The dashboard re-renders in a loop until its data has loaded.
 
+### Fix after R1-23 — Deleting an Unused Account
+
+Deleting an account that only had its starting balance failed with `TRANSACTION_PROCESSED`. The dialog sent three requests (delete the balance, the starting transaction, the account), and the second has been refused since processed transactions became immutable. By then the balance was already gone.
+
+`DELETE /api/accounts/:id` now does it all in one database transaction, under the account's row lock. It is the only way a processed transaction is deleted, and only for an account with nothing but its starting balance.
+- [x] The account goes with its starting balance; also one left without its balance by the old bug. Tests: "deletes it with its starting balance", "deletes one whose balance an earlier failed delete already removed".
+- [x] An account with other transactions is refused (409 `ACCOUNT_IN_USE`) and nothing is deleted; the dialog then deactivates it, as before. Tests: "refuses an account with other transactions…", "waits for a posting on the account and then refuses" (forced overlap), "deactivates an account that has transactions".
+- [x] An account a recurring payment uses is refused (409 `ACCOUNT_HAS_RECURRING_PAYMENTS`) and the dialog says why. Tests: "refuses one a recurring payment uses…", "says why when it can't be deleted, and stays open".
+- [x] The starting balance still can't be deleted by itself. Test: "still refuses to delete the starting balance by itself".
+
 ---
 
 ## Dependency Overview

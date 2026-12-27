@@ -1,4 +1,5 @@
 import { AccountJson } from "../model/PersofiModels";
+import { ApiError } from "./TransactionsApi";
 
 export const fetchAccounts = async (): Promise<AccountJson[]> => {
     const res = await fetch(`${process.env.REACT_APP_API_BASE_URL}/api/accounts`);
@@ -46,7 +47,12 @@ export const deleteAccount = async (accountJson: AccountJson): Promise<void> => 
         },
     );
     if (!res.ok) {
-        console.log(res);
-        throw new Error("Failed to delete account");
+        const body = await res.json().catch(() => null);
+        throw new ApiError(
+            body?.message ?? "The account couldn't be deleted.",
+            res.status,
+            body?.code ?? "UNKNOWN",
+            null,
+        );
     }
 };

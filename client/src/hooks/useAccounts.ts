@@ -1,7 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { REFERENCE_STALE_MS } from "./staleTimes";
 import { fetchAccounts, createAccount, updateAccount, deleteAccount } from "../api/AccountsApi";
-import { recurringKeys } from "./transactionCache";
+import { recurringKeys, transactionKeys } from "./transactionCache";
 import { AccountJson } from "../model/PersofiModels";
 
 export const useAccounts = () => {
@@ -40,6 +40,9 @@ export const useDeleteAccount = () => {
         mutationFn: deleteAccount,
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["accounts"] });
+            // Its starting balance is deleted with it.
+            queryClient.invalidateQueries({ queryKey: ["balances"] });
+            queryClient.invalidateQueries({ queryKey: transactionKeys.list, exact: true });
         },
     });
 };

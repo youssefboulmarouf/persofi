@@ -5,6 +5,7 @@ import request from "supertest";
 import { app } from "../src/index";
 import { PrismaClient } from "@prisma/client";
 import { BalanceService } from "../src/balance/BalanceService";
+import { disconnectLockObserver, waitForLockWait } from "./support/lockWaits";
 
 const prisma = new PrismaClient();
 const balanceService = new BalanceService();
@@ -171,10 +172,143 @@ describe("Accounts API – delete account tied to a transaction", () => {
         await purgeAccount(accountId);
     });
 
-    it("returns 500 when deleting an account with linked transactions", async () => {
+    it("refuses an account with other transactions and deletes nothing", async () => {
+        const stored = () =>
+            Promise.all([
+                prisma.account.findUnique({ where: { id: accountId } }),
+                prisma.balance.findMany({ where: { accountId } }),
+                prisma.transaction.findMany({
+                    where: {
+                        OR: [{ payAccountId: accountId }, { counterpartyAccountId: accountId }],
+                    },
+                    orderBy: { id: "asc" },
+                }),
+            ]);
+        const before = await stored();
+        expect(before[1]).toHaveLength(1);
+        expect(before[2]).toHaveLength(2);
         const res = await request(app).delete(`/api/accounts/${accountId}`);
-        expect(res.status).toBe(500);
-        expect(res.body.message).toMatch(/tied to other entities/i);
+        expect(res.status).toBe(409);
+        expect(res.body.code).toBe("ACCOUNT_IN_USE");
+        expect(await stored()).toEqual(before);
+    });
+});
+
+describe("Accounts API – delete an unused account", () => {
+    let id: number;
+    let initId: number;
+
+    // The way account setup does it: account, starting balance, process.
+    beforeEach(async () => {
+        const account = await request(app)
+            .post("/api/accounts")
+            .send({ id: 0, name: "Unused", accountType: "Debit", currency: "CAD", active: true });
+        expect(account.status).toBe(201);
+        id = account.body.id;
+        const init = await request(app).post("/api/transactions").send({
+            date: "2030-01-01T00:00:00.000Z",
+            type: "Init_Balance",
+            notes: "",
+            processed: false,
+            payAccountId: null,
+            counterpartyAccountId: id,
+            storeId: null,
+            personId: null,
+            refundOfId: null,
+            subtotal: 0,
+            taxTotal: 0,
+            grandTotal: 0,
+            amount: 250,
+            items: [],
+        });
+        expect(init.status).toBe(201);
+        initId = init.body.id;
+        const processed = await request(app).post(`/api/transactions/${initId}/process`);
+        expect(processed.status).toBe(201);
+    });
+
+    afterEach(async () => {
+        await prisma.recurringPayment.deleteMany({ where: { payAccountId: id } });
+        await purgeAccount(id);
+    });
+
+    const left = async () => ({
+        account: await prisma.account.count({ where: { id } }),
+        transactions: await prisma.transaction.count({ where: { id: initId } }),
+        balances: await prisma.balance.count({ where: { accountId: id } }),
+    });
+
+    it("deletes it with its starting balance", async () => {
+        expect(await left()).toEqual({ account: 1, transactions: 1, balances: 1 });
+        const res = await request(app).delete(`/api/accounts/${id}`);
+        expect(res.status).toBe(204);
+        expect(await left()).toEqual({ account: 0, transactions: 0, balances: 0 });
+        const again = await request(app).delete(`/api/accounts/${id}`);
+        expect(again.status).toBe(404);
+        expect(again.body.code).toBe("NOT_FOUND");
+    });
+
+    it("deletes one whose balance an earlier failed delete already removed", async () => {
+        await prisma.balance.deleteMany({ where: { accountId: id } });
+        expect((await request(app).delete(`/api/accounts/${id}`)).status).toBe(204);
+        expect(await left()).toEqual({ account: 0, transactions: 0, balances: 0 });
+    });
+
+    it("refuses one a recurring payment uses and deletes nothing", async () => {
+        await prisma.recurringPayment.create({
+            data: {
+                name: "Gym",
+                amount: 10,
+                dayOfMonth: 1,
+                startMonth: "2030-01",
+                payAccountId: id,
+            },
+        });
+        const res = await request(app).delete(`/api/accounts/${id}`);
+        expect(res.status).toBe(409);
+        expect(res.body.code).toBe("ACCOUNT_HAS_RECURRING_PAYMENTS");
+        expect(await left()).toEqual({ account: 1, transactions: 1, balances: 1 });
+    });
+
+    it("still refuses to delete the starting balance by itself", async () => {
+        const res = await request(app).delete(`/api/transactions/${initId}`);
+        expect(res.status).toBe(409);
+        expect(res.body.code).toBe("TRANSACTION_PROCESSED");
+        expect(await left()).toEqual({ account: 1, transactions: 1, balances: 1 });
+    });
+
+    it("waits for a posting on the account and then refuses", async () => {
+        let release!: () => void;
+        let held!: () => void;
+        const released = new Promise<void>((resolve) => (release = resolve));
+        const holding = new Promise<void>((resolve) => (held = resolve));
+        const posting = prisma.$transaction(async (tx) => {
+            await tx.$queryRaw`SELECT id FROM Account WHERE id = ${id} FOR UPDATE`;
+            await tx.transaction.create({
+                data: {
+                    date: new Date("2030-01-15T00:00:00.000Z"),
+                    type: "Expense",
+                    processed: false,
+                    payAccountId: id,
+                },
+            });
+            held();
+            await released;
+        });
+        await holding;
+        const deleting = request(app)
+            .delete(`/api/accounts/${id}`)
+            .then((r) => r);
+        try {
+            await waitForLockWait("Account");
+        } finally {
+            release();
+        }
+        await posting;
+        const res = await deleting;
+        expect(res.status).toBe(409);
+        expect(res.body.code).toBe("ACCOUNT_IN_USE");
+        expect(await left()).toEqual({ account: 1, transactions: 1, balances: 1 });
     });
 });
 
@@ -315,37 +449,15 @@ describe("API Error Response Shape", () => {
     });
 
     it("500 responses include { name, message } body", async () => {
-        // Trigger a 500 by trying to delete a non-existent but FK-violation-proof account
-        // We create and immediately try to delete one tied to a balance directly
-        const acc = await createAccount("500 Test", "Cash");
-        const tx = await prisma.transaction.create({
-            data: {
-                date: new Date(),
-                type: "Init_Balance",
-                processed: true,
-                counterpartyAccountId: acc.id,
-                subtotal: 0,
-                taxTotal: 0,
-                grandTotal: 0,
-                amount: 0,
-            },
-        });
-        await prisma.balance.create({
-            data: { amount: 0, date: new Date(), accountId: acc.id, transactionId: tx.id },
-        });
-
-        const res = await request(app).delete(`/api/accounts/${acc.id}`);
+        // Deleting a balance that doesn't exist is an unexpected database error.
+        const res = await request(app).delete("/api/balances/999999999");
         expect(res.status).toBe(500);
         expect(res.body).toHaveProperty("name");
         expect(res.body).toHaveProperty("message");
-
-        // Cleanup
-        await prisma.balance.deleteMany({ where: { accountId: acc.id } });
-        await prisma.transaction.delete({ where: { id: tx.id } });
-        await prisma.account.delete({ where: { id: acc.id } });
     });
 });
 
 afterAll(async () => {
+    await disconnectLockObserver();
     await prisma.$disconnect();
 });
