@@ -910,6 +910,63 @@ Deleting an account that only had its starting balance failed with `TRANSACTION_
 
 ---
 
+## Product Catalog (R1D)
+
+Added 2026-12-27 after reviewing the product data. Not part of the Release 1 sign-off, and doesn't block R2A. To be finished before R2B, whose aliases point at variants and categories.
+
+**Found.** The database held only the starter data: 30 categories, 29 products and no variants. Items link to variants, so no product could be picked. There were no duplicates, orphans or loops, but nothing prevents them.
+
+### [ ] R1-24 — Import the Catalog and Tidy Up (S)
+
+Written, not run on the real data yet. `app/prisma/catalog.ts` is the list to review; `app/prisma/importCatalog.ts` adds it. How to run it: "Product catalog import" in `docs/OPERATIONS.md`.
+
+On the starter data it adds 63 categories and 234 products with variants, and gives the 29 existing products variants. Tidy-up: Dairy is renamed to Dairy & Alternatives, Sugar moves to Baking Supplies, Olive Oil to Oils & Vinegars and Baby Care to Family & Kids, and the unused Other > Miscellaneous is deleted.
+
+- [x] Without `--apply` it only reads; with it, it makes exactly the listed changes, and a second run makes none. Test: "lists the changes without writing, then makes exactly those, once".
+- [x] What the user changed stays. Test: "keeps what the user changed".
+- [x] Ambiguous names stop it. Test: "stops at a name it can't tell apart".
+- [x] A category in use is never deleted (review F1). The import locks the categories before it reads anything, so an item being saved is waited for and seen. Tests: "keeps it, and the reference, when it is used by …" (item, recurring payment, child category), "waits for an item being saved with it, then keeps it" (forced overlap).
+- [x] A move that would make a loop stops the import, also without `--apply` (review F2). Tests: "refuses a destination … inside it, and changes nothing", "moves it when the destination is elsewhere…".
+- [x] The catalog's own names are compared the way the import compares them, before anything is written (review F3). Test: "compares names without case, accents or outer spaces…".
+- [x] A renamed category keeps its id and products; if both names are in use, neither is touched. Test: "renames a category in place, unless both names are in use".
+- [x] The catalog review (2026-12-27) is applied. Left out because they overlap with an entry in the list: Baking Paper (Parchment Paper), Frozen Fish Fillets (every fish has a frozen variant), First Aid Supplies as a product (it is a category), Car Wash (Car Maintenance), Childcare Supplies (Baby Care), Accommodation (Travel & Hotels), Charitable Giving (Donations).
+- [ ] The final list is approved by the user.
+- [ ] It is run on the real data, after a backup.
+
+### [ ] R1-25 — Deleting Catalog Data Never Changes Past Items (S)
+
+The category dialog deactivates a category used by two or more items, but deletes it when exactly one item uses it (`categoryTransactions.length > 1` in `CategoryDialog.tsx`). The database then clears the category on that item, also on a processed transaction. The dialogs decide from the loaded transactions list, and the server doesn't check at all, for categories, products or variants.
+
+- [ ] The server refuses (409, own code) to delete a category, product or variant that an item uses, and a category that a product or recurring payment uses. Nothing is written.
+- [ ] The check and the delete are one database transaction.
+- [ ] The dialogs deactivate instead when refused, as the account dialog does.
+- [ ] The category, product and variant dialogs show why a save failed. Today they close as if it had worked. A variant without a description says so instead of ignoring the button.
+
+### [ ] R1-26 — Exact Sizes (S)
+
+Sizes are L, Kg, Piece or Pack with two decimals, so a 355 mL can (0.355 L) is stored as 0.36 L.
+
+- [ ] g and mL can be used, in the server's and the client's list of units.
+- [ ] A size with more than two decimals, or not above zero, is refused with the field named, not rounded.
+- [ ] Existing variants don't change.
+
+### [ ] R1-27 — No Duplicate Names or Category Loops (S)
+
+- [ ] A category or product name that already exists is refused (409), ignoring case, accents and outer spaces, on create and rename.
+- [ ] A category can't be its own parent, or the child of one of its descendants.
+- [ ] Two requests at the same time can't create a duplicate.
+- [ ] A database that already has duplicates still starts; they are reported, not merged.
+
+### [ ] R1-28 — Clear Category Picker (S)
+
+The picker lists parents and subcategories together, alphabetically. Using both Groceries and Dairy splits the spending, and the dashboard counts them separately.
+
+- [ ] The picker groups subcategories under their parent. A parent can still be chosen, shown as "general".
+- [ ] Items already saved with a parent keep it.
+- [ ] Adding up by parent on the dashboard stays in F1 (reporting).
+
+---
+
 ## Dependency Overview
 
     R1-01 ─┬─ R1-02 ─┬─ R1-03 ─┬─ R1-06 ─┬─ R1-07 ─┐
@@ -924,7 +981,8 @@ Deleting an account that only had its starting balance failed with `TRANSACTION_
                  └ R1-17 (needs R1-07, R1-09) ◄────┘
                        R1-18, R1-19 ─► R1-20 ─► R1-21 ─► Release 1
 
-    After sign-off: R1-22 ─► R1-23 ─► R2A
+    After sign-off: R1-22 ─► R1-23 ─► R2A ─► R2B
+    Before R2B:     R1-24, R1-25, R1-26, R1-27, R1-28 (independent of each other)
 
 ## Out of Scope for Release 1
 

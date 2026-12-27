@@ -24,6 +24,7 @@ The detailed tasks and acceptance criteria are in [EXECUTION_PLAN.md](EXECUTION_
 | R1A - Financial guardrails | Complete (gate signed off 2026-12-04) | Deterministic, atomic, retry-safe transaction processing |
 | R1B - Manual entry rescue | Complete (gate signed off 2026-12-08; simple expense 12 s median) | Quick expense entry, optional inline items, Save Draft, Save & Process |
 | R1C - Recurring payments (post-sign-off addition) | Complete (2026-12-26) | Process all drafts in date order; monthly memberships come due and are added as drafts |
+| R1D - Product catalog (post-sign-off addition) | Planned; import written, to be reviewed and run | A complete catalog that can be used on items, exact sizes, no duplicates, no silent loss |
 | R2A - Receipt foundation | Next | Hosted extraction into strict, editable drafts |
 | R2B - Receipt trust and learning | Planned | Reconciliation, duplicate detection, aliases, atomic confirmation |
 | R3 - Measured optimization | Planned | Pagination, latest balances, and cache work justified by measurements |
@@ -68,6 +69,21 @@ Release gate:
 - Detailed entry opens no nested item modal.
 - Income, transfer, credit payment, and refund remain functional.
 - The legacy form is removed only after parity is verified.
+
+### R1D - Product Catalog
+
+Small fixes found when the product data was reviewed (2026-12-27). They don't block R2A, but must be done before R2B: receipt aliases point at variants and categories, so the catalog has to be usable and unambiguous by then. Tasks: R1-24 to R1-28 in [TASKS_RELEASE_1.md](tasks/TASKS_RELEASE_1.md).
+
+- Import the missing categories, products and variants, and tidy up the starter data.
+- Keep a category, product or variant from being lost on past items when it is deleted.
+- Store sizes exactly, with grams and millilitres.
+- Refuse duplicate names and category loops.
+- Show in the category picker which parent each category belongs to.
+
+Release gate:
+
+- Common products can be picked on an item.
+- Deleting catalog data never changes a stored transaction.
 
 ## Release 2 - Receipt-Assisted Entry
 

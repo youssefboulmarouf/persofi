@@ -108,6 +108,19 @@ This reproduces the R1-11 baseline in `docs/tasks/TASKS_RELEASE_1.md` (Measureme
 
 It never connects to a retained database.
 
+## Product Catalog Import
+
+Adds the categories, products and variants listed in `app/prisma/catalog.ts` to a database that already has data (the seed only fills an empty one). It adds what is missing, makes the few renames, moves and removals listed at the end of that file, and keeps everything else. Names are compared without case or accents, and a product that has variants gets no more.
+
+1. Review `app/prisma/catalog.ts` and remove what you don't want.
+2. Export a backup (Settings → JSON export).
+3. Rebuild, so the container has the import: `docker compose up --build -d`
+4. See what it would do; this writes nothing: `docker compose exec api node dist/prisma/importCatalog.js`
+5. Make the changes, all or none: `docker compose exec api node dist/prisma/importCatalog.js --apply`
+6. Reload the page in the browser.
+
+To undo it, restore the backup from step 2.
+
 ## Quality Commands
 
 Backend:
