@@ -23,14 +23,27 @@ export const downloadBackup = async (): Promise<void> => {
 
 export const restoreBackup = async (file: File): Promise<void> => {
     const text = await file.text();
-    const data = JSON.parse(text);
+    let data: unknown;
+    try {
+        data = JSON.parse(text);
+    } catch {
+        throw new Error(
+            "This file isn't a Persofi backup (it isn't valid JSON). Nothing was changed.",
+        );
+    }
     const response = await fetch(`${BASE_URL}/backup/restore`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
     });
     if (!response.ok) {
-        const err = await response.json().catch(() => ({ message: "Restore failed" }));
-        throw new Error(err.message ?? "Restore failed");
+        const err = await response.json().catch(() => null);
+        if (err?.message) throw new Error(err.message);
+        // No readable reason in the response (e.g. a proxy answered); describe the status.
+        throw new Error(
+            response.status === 413
+                ? "This backup file is too large to restore. Nothing was changed."
+                : `The server refused the restore (HTTP ${response.status}).`,
+        );
     }
 };

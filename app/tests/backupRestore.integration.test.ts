@@ -4,6 +4,7 @@
 import request from "supertest";
 import { PrismaClient } from "@prisma/client";
 import { app } from "../src/index";
+import { RESTORE_BODY_LIMIT_MB } from "../src/utilities/bodyParserErrors";
 
 const prisma = new PrismaClient();
 let accountId: number;
@@ -127,5 +128,146 @@ it("round-trips recurring payments, and restores a backup made before they exist
         ...withoutTimestamp(older),
         recurringPayments: [],
         recurringPaymentOccurrences: [],
+    });
+});
+
+describe("backup size and atomicity", () => {
+    async function exportBackup() {
+        const res = await request(app).get("/api/backup");
+        expect(res.status).toBe(200);
+        return res.body;
+    }
+
+    it("restores a backup larger than 100 KB unchanged", async () => {
+        // A year of purchases: 400 drafts with two items each, dates pinned.
+        const start = Date.UTC(2030, 0, 1);
+        await prisma.transaction.createMany({
+            data: Array.from({ length: 400 }, (_, i) => ({
+                date: new Date(start + i * 86_400_000),
+                type: "Expense",
+                processed: false,
+                payAccountId: accountId,
+                subtotal: 20,
+                taxTotal: 0,
+                grandTotal: 20,
+                notes: `Bulk purchase ${i}`,
+            })),
+        });
+        const bulk = await prisma.transaction.findMany({
+            where: { payAccountId: accountId, notes: { startsWith: "Bulk purchase" } },
+            select: { id: true },
+        });
+        expect(bulk).toHaveLength(400);
+        await prisma.transactionItem.createMany({
+            data: bulk.flatMap(({ id }) => [
+                {
+                    transactionId: id,
+                    description: "Bread",
+                    quantity: 1,
+                    unitPrice: 8,
+                    lineTotal: 8,
+                },
+                {
+                    transactionId: id,
+                    description: "Milk",
+                    quantity: 2,
+                    unitPrice: 6,
+                    lineTotal: 12,
+                },
+            ]),
+        });
+
+        const exported = await exportBackup();
+        const size = Buffer.byteLength(JSON.stringify(exported));
+        expect(size).toBeGreaterThan(150 * 1024);
+
+        const restored = await request(app).post("/api/backup/restore").send(exported);
+        expect(restored.status).toBe(200);
+        expect(withoutTimestamp(await exportBackup())).toEqual(withoutTimestamp(exported));
+    });
+
+    it("keeps the 100 KB limit on other routes, with a readable error and nothing written", async () => {
+        const before = await prisma.account.count();
+        const res = await request(app)
+            .post("/api/accounts")
+            .send({
+                name: "x".repeat(150 * 1024),
+                accountType: "Debit",
+                currency: "CAD",
+                active: true,
+            });
+
+        expect(res.status).toBe(413);
+        expect(res.body.code).toBe("PAYLOAD_TOO_LARGE");
+        expect(await prisma.account.count()).toBe(before);
+    });
+
+    it("refuses a backup over the restore limit in plain words and changes nothing", async () => {
+        const exported = await exportBackup();
+        const tooLarge = JSON.stringify({
+            ...exported,
+            padding: "x".repeat(RESTORE_BODY_LIMIT_MB * 1024 * 1024),
+        });
+
+        const res = await request(app)
+            .post("/api/backup/restore")
+            .set("Content-Type", "application/json")
+            .send(tooLarge);
+
+        expect(res.status).toBe(413);
+        expect(res.body.code).toBe("PAYLOAD_TOO_LARGE");
+        expect(res.body.message).toBe(
+            `This backup file is too large to restore. The limit is ${RESTORE_BODY_LIMIT_MB} MB. Nothing was changed.`,
+        );
+        expect(withoutTimestamp(await exportBackup())).toEqual(withoutTimestamp(exported));
+    });
+
+    it("leaves the data unchanged when a restore fails halfway", async () => {
+        // An idempotency record is deleted first in a restore; it must survive the rollback too.
+        const keyed = await request(app)
+            .post("/api/transactions/process")
+            .set("Idempotency-Key", `backup-rollback-${Date.now()}`)
+            .send({
+                date: "2031-06-01T00:00:00.000Z",
+                type: "Expense",
+                notes: "before failed restore",
+                processed: false,
+                payAccountId: accountId,
+                counterpartyAccountId: null,
+                storeId: null,
+                personId: null,
+                refundOfId: null,
+                subtotal: 5,
+                taxTotal: 0,
+                grandTotal: 5,
+                amount: 0,
+                items: [],
+            });
+        expect(keyed.status).toBe(201);
+        const idempotencyRecords = await prisma.idempotencyRecord.count();
+        expect(idempotencyRecords).toBeGreaterThan(0);
+
+        const exported = await exportBackup();
+        expect(exported.transactions.length).toBeGreaterThan(400);
+        expect(exported.transactionItems.length).toBeGreaterThan(0);
+
+        // Every table is deleted and categories through transactions are inserted before this
+        // item fails on its foreign key.
+        const broken = {
+            ...exported,
+            transactionItems: [
+                ...exported.transactionItems,
+                { ...exported.transactionItems[0], id: 999_999_999, transactionId: 999_999_999 },
+            ],
+        };
+        const res = await request(app).post("/api/backup/restore").send(broken);
+
+        expect(res.status).toBe(400);
+        expect(res.body.code).toBe("INVALID_BACKUP");
+        expect(res.body.message).toBe(
+            "This backup file doesn't match the database, so it wasn't restored. Nothing was changed.",
+        );
+        expect(withoutTimestamp(await exportBackup())).toEqual(withoutTimestamp(exported));
+        expect(await prisma.idempotencyRecord.count()).toBe(idempotencyRecords);
     });
 });

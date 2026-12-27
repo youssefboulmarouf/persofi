@@ -894,6 +894,7 @@ Limits:
 - The panel doesn't show the store, person or category, so after a change to one of those the message points to the Recurring payments page.
 
 Found, not fixed here:
+- Restore refused a backup file over 100 KB. Older than this task and fixed separately (see "Restore size and atomicity" in `docs/OPERATIONS.md`).
 - The dashboard re-renders in a loop until its data has loaded.
 
 ---

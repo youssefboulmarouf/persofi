@@ -4,6 +4,7 @@ import dotenv from "dotenv";
 import router from "./resources";
 import { disconnectPrisma } from "./utilities/prisma";
 import { validateEnv } from "./utilities/validateEnv";
+import { bodyParserErrors, RESTORE_BODY_LIMIT } from "./utilities/bodyParserErrors";
 
 dotenv.config();
 validateEnv();
@@ -12,9 +13,14 @@ const app = express();
 let server: any;
 
 app.use(cors());
+// A full backup outgrows the default 100 KB after a few hundred transactions. This parser must
+// come before the global one: once a body is parsed, express.json() skips it.
+app.use("/api/backup/restore", express.json({ limit: RESTORE_BODY_LIMIT }));
 app.use(express.json());
 
 app.use("/api", router);
+// After the routes: turns a body the parsers refused into the JSON error contract.
+app.use(bodyParserErrors);
 
 // Start the server only if not in test mode
 if (process.env.NODE_ENV !== "test") {

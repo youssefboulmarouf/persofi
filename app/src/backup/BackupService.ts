@@ -1,4 +1,6 @@
+import { Prisma } from "@prisma/client";
 import { BaseService } from "../utilities/BaseService";
+import AppError from "../utilities/errors/AppError";
 import BadRequestError from "../utilities/errors/BadRequestError";
 
 export interface BackupData {
@@ -19,6 +21,19 @@ export interface BackupData {
     recurringPayments?: any[];
     recurringPaymentOccurrences?: any[];
 }
+
+const invalidBackup = (reason: string) =>
+    new AppError(
+        "BadRequestError",
+        400,
+        `${reason} Nothing was changed.`,
+        undefined,
+        "INVALID_BACKUP",
+    );
+
+/** How long a restore may wait to start, and run, before Prisma rolls it back. */
+const RESTORE_MAX_WAIT_MS = 10_000;
+const RESTORE_TIMEOUT_MS = 5 * 60_000;
 
 export class BackupService extends BaseService {
     constructor() {
@@ -83,50 +98,88 @@ export class BackupService extends BaseService {
             "Invalid backup format: missing or unsupported version.",
         );
 
-        this.logger.log("Starting full database restore — deleting existing data");
+        this.logger.log("Starting full database restore");
 
-        // Delete in child-first order (FK constraints). Idempotency records are operational data,
-        // not part of the backup: they point at transaction ids that the restore replaces.
-        await this.prisma.idempotencyRecord.deleteMany();
-        await this.prisma.recurringPaymentOccurrence.deleteMany();
-        await this.prisma.recurringPayment.deleteMany();
-        await this.prisma.transactionItem.deleteMany();
-        await this.prisma.balance.deleteMany();
-        await this.prisma.transaction.deleteMany();
-        await this.prisma.productVariantBrand.deleteMany();
-        await this.prisma.productVariant.deleteMany();
-        await this.prisma.product.deleteMany();
-        await this.prisma.account.deleteMany();
-        await this.prisma.store.deleteMany();
-        await this.prisma.person.deleteMany();
-        await this.prisma.brand.deleteMany();
-        await this.prisma.category.deleteMany();
+        // One database transaction: if any insert fails, the deletes roll back with it and the
+        // current data stays as it was. InnoDB rolls back deleteMany like any other row change.
+        try {
+            await this.prisma.$transaction(
+                async (tx) => {
+                    this.logger.log("Deleting existing data");
 
-        this.logger.log("Inserting backup data");
+                    // Delete in child-first order (FK constraints). Idempotency records are operational data,
+                    // not part of the backup: they point at transaction ids that the restore replaces.
+                    await tx.idempotencyRecord.deleteMany();
+                    await tx.recurringPaymentOccurrence.deleteMany();
+                    await tx.recurringPayment.deleteMany();
+                    await tx.transactionItem.deleteMany();
+                    await tx.balance.deleteMany();
+                    await tx.transaction.deleteMany();
+                    await tx.productVariantBrand.deleteMany();
+                    await tx.productVariant.deleteMany();
+                    await tx.product.deleteMany();
+                    await tx.account.deleteMany();
+                    await tx.store.deleteMany();
+                    await tx.person.deleteMany();
+                    await tx.brand.deleteMany();
+                    await tx.category.deleteMany();
 
-        // Insert in parent-first order
-        if (data.categories?.length)
-            await this.prisma.category.createMany({ data: data.categories });
-        if (data.brands?.length) await this.prisma.brand.createMany({ data: data.brands });
-        if (data.persons?.length) await this.prisma.person.createMany({ data: data.persons });
-        if (data.stores?.length) await this.prisma.store.createMany({ data: data.stores });
-        if (data.accounts?.length) await this.prisma.account.createMany({ data: data.accounts });
-        if (data.products?.length) await this.prisma.product.createMany({ data: data.products });
-        if (data.variants?.length)
-            await this.prisma.productVariant.createMany({ data: data.variants });
-        if (data.productVariantBrands?.length)
-            await this.prisma.productVariantBrand.createMany({ data: data.productVariantBrands });
-        if (data.transactions?.length)
-            await this.prisma.transaction.createMany({ data: data.transactions });
-        if (data.transactionItems?.length)
-            await this.prisma.transactionItem.createMany({ data: data.transactionItems });
-        if (data.balances?.length) await this.prisma.balance.createMany({ data: data.balances });
-        if (data.recurringPayments?.length)
-            await this.prisma.recurringPayment.createMany({ data: data.recurringPayments });
-        if (data.recurringPaymentOccurrences?.length)
-            await this.prisma.recurringPaymentOccurrence.createMany({
-                data: data.recurringPaymentOccurrences,
-            });
+                    this.logger.log("Inserting backup data");
+
+                    // Insert in parent-first order
+                    if (data.categories?.length)
+                        await tx.category.createMany({ data: data.categories });
+                    if (data.brands?.length) await tx.brand.createMany({ data: data.brands });
+                    if (data.persons?.length) await tx.person.createMany({ data: data.persons });
+                    if (data.stores?.length) await tx.store.createMany({ data: data.stores });
+                    if (data.accounts?.length) await tx.account.createMany({ data: data.accounts });
+                    if (data.products?.length) await tx.product.createMany({ data: data.products });
+                    if (data.variants?.length)
+                        await tx.productVariant.createMany({ data: data.variants });
+                    if (data.productVariantBrands?.length)
+                        await tx.productVariantBrand.createMany({
+                            data: data.productVariantBrands,
+                        });
+                    if (data.transactions?.length)
+                        await tx.transaction.createMany({ data: data.transactions });
+                    if (data.transactionItems?.length)
+                        await tx.transactionItem.createMany({ data: data.transactionItems });
+                    if (data.balances?.length) await tx.balance.createMany({ data: data.balances });
+
+                    if (data.recurringPayments?.length)
+                        await tx.recurringPayment.createMany({ data: data.recurringPayments });
+                    if (data.recurringPaymentOccurrences?.length)
+                        await tx.recurringPaymentOccurrence.createMany({
+                            data: data.recurringPaymentOccurrences,
+                        });
+                },
+                { maxWait: RESTORE_MAX_WAIT_MS, timeout: RESTORE_TIMEOUT_MS },
+            );
+        } catch (e) {
+            if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2028") {
+                // Interactive transaction expired or couldn't start; Prisma rolled it back.
+                this.logger.error("Restore timed out and was rolled back", e);
+                throw new AppError(
+                    "RestoreTimeoutError",
+                    503,
+                    "The restore took too long and was cancelled. Nothing was changed.",
+                    undefined,
+                    "RESTORE_TIMEOUT",
+                );
+            }
+            if (
+                e instanceof Prisma.PrismaClientKnownRequestError ||
+                e instanceof Prisma.PrismaClientValidationError
+            ) {
+                // The file's rows don't fit the database (a missing reference, a duplicate id, an
+                // unknown field). Nothing was changed; say so without the stack of Prisma detail.
+                this.logger.error("Restore rolled back", e);
+                throw invalidBackup(
+                    "This backup file doesn't match the database, so it wasn't restored.",
+                );
+            }
+            throw e;
+        }
 
         this.logger.log("Restore complete");
     }
