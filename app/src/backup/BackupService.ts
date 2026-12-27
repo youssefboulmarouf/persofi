@@ -1,7 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { BaseService } from "../utilities/BaseService";
 import AppError from "../utilities/errors/AppError";
-import BadRequestError from "../utilities/errors/BadRequestError";
 
 export interface BackupData {
     exportedAt: string;
@@ -20,6 +19,45 @@ export interface BackupData {
     /** Absent from backups made before R1-23; they restore with none. */
     recurringPayments?: any[];
     recurringPaymentOccurrences?: any[];
+}
+
+const REQUIRED_COLLECTIONS = [
+    "accounts",
+    "balances",
+    "stores",
+    "persons",
+    "brands",
+    "categories",
+    "products",
+    "variants",
+    "productVariantBrands",
+    "transactions",
+    "transactionItems",
+] as const satisfies readonly (keyof BackupData)[];
+
+const RECURRING_COLLECTIONS = [
+    "recurringPayments",
+    "recurringPaymentOccurrences",
+] as const satisfies readonly (keyof BackupData)[];
+
+/**
+ * Refuses a file that isn't a whole backup, before anything is deleted: a restore replaces all
+ * data, so a missing list would empty its table. Every backup ever exported has the required
+ * lists, empty or not. The recurring ones came with R1-23: a file has both or neither.
+ */
+function assertCompleteBackup(data: unknown): asserts data is BackupData {
+    const backup = (data ?? {}) as Record<string, unknown>;
+    if (backup.version !== 1) {
+        throw invalidBackup("This isn't a Persofi backup, or its version isn't supported.");
+    }
+    const hasRecurring = RECURRING_COLLECTIONS.some((name) => backup[name] !== undefined);
+    const expected = [...REQUIRED_COLLECTIONS, ...(hasRecurring ? RECURRING_COLLECTIONS : [])];
+    const broken = expected.filter((name) => !Array.isArray(backup[name]));
+    if (broken.length > 0) {
+        throw invalidBackup(
+            `This backup file is incomplete or damaged (missing or invalid: ${broken.join(", ")}).`,
+        );
+    }
 }
 
 const invalidBackup = (reason: string) =>
@@ -92,11 +130,8 @@ export class BackupService extends BaseService {
         };
     }
 
-    async importAll(data: BackupData): Promise<void> {
-        BadRequestError.throwIf(
-            !data || data.version !== 1,
-            "Invalid backup format: missing or unsupported version.",
-        );
+    async importAll(data: unknown): Promise<void> {
+        assertCompleteBackup(data);
 
         this.logger.log("Starting full database restore");
 
@@ -127,24 +162,24 @@ export class BackupService extends BaseService {
                     this.logger.log("Inserting backup data");
 
                     // Insert in parent-first order
-                    if (data.categories?.length)
+                    if (data.categories.length)
                         await tx.category.createMany({ data: data.categories });
-                    if (data.brands?.length) await tx.brand.createMany({ data: data.brands });
-                    if (data.persons?.length) await tx.person.createMany({ data: data.persons });
-                    if (data.stores?.length) await tx.store.createMany({ data: data.stores });
-                    if (data.accounts?.length) await tx.account.createMany({ data: data.accounts });
-                    if (data.products?.length) await tx.product.createMany({ data: data.products });
-                    if (data.variants?.length)
+                    if (data.brands.length) await tx.brand.createMany({ data: data.brands });
+                    if (data.persons.length) await tx.person.createMany({ data: data.persons });
+                    if (data.stores.length) await tx.store.createMany({ data: data.stores });
+                    if (data.accounts.length) await tx.account.createMany({ data: data.accounts });
+                    if (data.products.length) await tx.product.createMany({ data: data.products });
+                    if (data.variants.length)
                         await tx.productVariant.createMany({ data: data.variants });
-                    if (data.productVariantBrands?.length)
+                    if (data.productVariantBrands.length)
                         await tx.productVariantBrand.createMany({
                             data: data.productVariantBrands,
                         });
-                    if (data.transactions?.length)
+                    if (data.transactions.length)
                         await tx.transaction.createMany({ data: data.transactions });
-                    if (data.transactionItems?.length)
+                    if (data.transactionItems.length)
                         await tx.transactionItem.createMany({ data: data.transactionItems });
-                    if (data.balances?.length) await tx.balance.createMany({ data: data.balances });
+                    if (data.balances.length) await tx.balance.createMany({ data: data.balances });
 
                     if (data.recurringPayments?.length)
                         await tx.recurringPayment.createMany({ data: data.recurringPayments });

@@ -271,3 +271,135 @@ describe("backup size and atomicity", () => {
         expect(await prisma.idempotencyRecord.count()).toBe(idempotencyRecords);
     });
 });
+
+describe("incomplete backups (R1-23-F6)", () => {
+    const REQUIRED = [
+        "accounts",
+        "balances",
+        "stores",
+        "persons",
+        "brands",
+        "categories",
+        "products",
+        "variants",
+        "productVariantBrands",
+        "transactions",
+        "transactionItems",
+    ];
+    const RECURRING = ["recurringPayments", "recurringPaymentOccurrences"];
+    type Backup = Record<string, unknown>;
+
+    const read = async (): Promise<Backup> => (await request(app).get("/api/backup")).body;
+    const restore = (body: object) => request(app).post("/api/backup/restore").send(body);
+    const without = (backup: Backup, ...names: string[]) =>
+        Object.fromEntries(Object.entries(backup).filter(([name]) => !names.includes(name)));
+
+    beforeAll(async () => {
+        // Something in the tables a restore empties first, including an idempotency record.
+        const keyed = await request(app)
+            .post("/api/transactions/process")
+            .set("Idempotency-Key", `backup-incomplete-${Date.now()}`)
+            .send({
+                date: "2031-07-01T00:00:00.000Z",
+                type: "Expense",
+                notes: "before an incomplete restore",
+                processed: false,
+                payAccountId: accountId,
+                counterpartyAccountId: null,
+                storeId: null,
+                personId: null,
+                refundOfId: null,
+                subtotal: 5,
+                taxTotal: 0,
+                grandTotal: 5,
+                amount: 0,
+                items: [{ description: "line", quantity: 1, unitPrice: 5, lineTotal: 5 }],
+            });
+        expect(keyed.status).toBe(201);
+        const recurring = await request(app).post("/api/recurring-payments").send({
+            name: "Kept membership",
+            amount: 9.99,
+            dayOfMonth: 1,
+            startMonth: "2031-01",
+            payAccountId: accountId,
+        });
+        expect(recurring.status).toBe(201);
+    });
+
+    afterAll(async () => {
+        await prisma.recurringPayment.deleteMany({ where: { payAccountId: accountId } });
+    });
+
+    async function expectRefused(change: (backup: Backup) => object) {
+        const before = await read();
+        const records = await prisma.idempotencyRecord.findMany();
+        expect(records.length).toBeGreaterThan(0);
+
+        const res = await restore(change(before));
+        expect(res.status).toBe(400);
+        expect(res.body.code).toBe("INVALID_BACKUP");
+        expect(res.body.message).toContain("Nothing was changed.");
+        expect(withoutTimestamp(await read())).toEqual(withoutTimestamp(before));
+        expect(await prisma.idempotencyRecord.findMany()).toEqual(records);
+        return res.body.message as string;
+    }
+
+    it("refuses a file with only a version", async () => {
+        const message = await expectRefused(() => ({ version: 1 }));
+        REQUIRED.forEach((name) => expect(message).toContain(name));
+    });
+
+    it.each([
+        ["an empty object", {}],
+        ["a list", []],
+        ["another version", { version: 2 }],
+    ])("refuses %s", async (_name, body) => {
+        await expectRefused((backup) =>
+            "version" in body ? { ...backup, ...body } : (body as object),
+        );
+    });
+
+    it.each(REQUIRED)("refuses a file without %s", async (name) => {
+        expect(await expectRefused((backup) => without(backup, name))).toContain(name);
+    });
+
+    it.each([...REQUIRED, ...RECURRING])("refuses %s when it isn't a list", async (name) => {
+        for (const value of [null, {}, "x", 0]) {
+            const message = await expectRefused((backup) => ({ ...backup, [name]: value }));
+            expect(message).toContain(name);
+        }
+    });
+
+    it.each(RECURRING)(
+        "refuses a file with only the other recurring list, not %s",
+        async (name) => {
+            expect(await expectRefused((backup) => without(backup, name))).toContain(name);
+        },
+    );
+
+    it("refuses a list whose rows aren't records", async () => {
+        await expectRefused((backup) => ({ ...backup, stores: [null] }));
+    });
+
+    it("restores a backup from before recurring payments, and one of an empty database", async () => {
+        const original = await read();
+        try {
+            const legacy = without(original, ...RECURRING);
+            expect((await restore(legacy)).status).toBe(200);
+            const none = { recurringPayments: [], recurringPaymentOccurrences: [] };
+            expect(withoutTimestamp(await read())).toEqual({
+                ...withoutTimestamp(legacy),
+                ...none,
+            });
+
+            const lists = [...REQUIRED, ...RECURRING].map((name) => [name, []]);
+            const empty = { version: 1, ...Object.fromEntries(lists) };
+            expect((await restore(empty)).status).toBe(200);
+            expect(withoutTimestamp(await read())).toEqual(empty);
+        } finally {
+            // The seeded reference data belongs to the other test files too.
+            expect((await restore(original)).status).toBe(200);
+        }
+        expect(withoutTimestamp(await read())).toEqual(withoutTimestamp(original));
+    });
+});

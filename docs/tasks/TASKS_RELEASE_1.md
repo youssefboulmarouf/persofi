@@ -895,6 +895,7 @@ Limits:
 
 Found, not fixed here:
 - Restore refused a backup file over 100 KB. Older than this task and fixed separately (see "Restore size and atomicity" in `docs/OPERATIONS.md`).
+- **F6: restore accepted an incomplete file** and could erase everything (a file with only `"version": 1`). Older than this task and fixed separately: see "Incomplete backups are refused" in `docs/OPERATIONS.md`. Tests: "incomplete backups (R1-23-F6)" in `backupRestore.integration.test.ts`.
 - The dashboard re-renders in a loop until its data has loaded.
 
 ---

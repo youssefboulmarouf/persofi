@@ -191,6 +191,8 @@ Persofi provides JSON export and restore through Settings. Restore replaces all 
 
 **Restore size and atomicity.** Restore accepts a backup file up to 50 MB (`RESTORE_BODY_LIMIT_MB` in `app/src/utilities/bodyParserErrors.ts`); every other route keeps the 100 KB default of `express.json()`. A larger file gets a 413 with code `PAYLOAD_TOO_LARGE`, and Settings shows the reason. The restore runs in one database transaction (5-minute timeout): if any row fails to insert, the deletes are rolled back and the current data stays as it was (400 `INVALID_BACKUP`; a timeout gives 503 `RESTORE_TIMEOUT`).
 
+**Incomplete backups are refused.** Before anything is deleted, a restore checks that the file has version 1 and all eleven base lists (accounts to transaction items), each a list; empty lists are fine. The two recurring lists must both be there or both be absent. Anything else gets a 400 `INVALID_BACKUP` naming what is missing, and nothing changes, idempotency records included. The check covers the file's structure, not whether an empty list should have had rows.
+
 **Idempotency records are not backed up.** `IdempotencyRecord` (one row per completed `Idempotency-Key` write) is operational data: it is not exported, and a restore deletes every record before replacing transactions, because records point at transaction ids the restore replaces. After a restore, a client retrying an old key gets a fresh write rather than a replay, so finish or abandon in-flight Save & Process requests before restoring. Records are kept with no pruning in Release 1; pruning is R3 work if the table grows.
 
 The historical clean-baseline SQL backups contain development/reference data, are unencrypted, and are not a production backup strategy.
