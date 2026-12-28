@@ -2,7 +2,7 @@
 // rolled back: the other test files use the same reference data.
 
 import { Prisma, PrismaClient } from "@prisma/client";
-import { CATALOG } from "../prisma/catalog";
+import { CATALOG, MOVE_PRODUCTS, RENAME_PRODUCTS } from "../prisma/catalog";
 import {
     assertNoRepeats,
     importCatalog,
@@ -120,18 +120,18 @@ it("keeps what the user changed", () =>
         await db.product.create({
             data: { name: "Odds and ends", active: true, categoryId: misc.id },
         });
-        await db.product.create({ data: { name: "BUTTER", active: true, categoryId: misc.id } });
+        await db.product.create({ data: { name: "BEURRE", active: true, categoryId: misc.id } });
 
         await importCatalog(db, true);
-        expect((await productNamed(db, "Milk")).variants.map((v) => v.description)).toEqual([
+        expect((await productNamed(db, "Lait")).variants.map((v) => v.description)).toEqual([
             "Mine",
         ]);
-        expect((await productNamed(db, "Sugar")).category.name).toBe("Dairy & Alternatives");
-        expect(await productNamed(db, "Cheese")).toMatchObject({ active: false, variants: [] });
+        expect((await productNamed(db, "Sucre")).category.name).toBe("Dairy & Alternatives");
+        expect(await productNamed(db, "Fromage")).toMatchObject({ active: false, variants: [] });
         expect((await categoryNamed(db, "Baby Care")).parent?.name).toBe("Shopping");
         expect(await db.category.count({ where: { id: misc.id } })).toBe(1);
-        expect(await db.product.count({ where: { name: "butter" } })).toBe(1);
-        expect((await productNamed(db, "butter")).category.name).toBe("Miscellaneous");
+        expect(await db.product.count({ where: { name: "beurre" } })).toBe(1);
+        expect((await productNamed(db, "beurre")).category.name).toBe("Miscellaneous");
     }));
 
 it("renames a category in place, unless both names are in use", () =>
@@ -141,12 +141,38 @@ it("renames a category in place, unless both names are in use", () =>
         const milk = await productNamed(db, "Milk");
         await importCatalog(db, true);
         expect((await categoryNamed(db, "Dairy & Alternatives")).id).toBe(dairy.id);
-        expect((await productNamed(db, "Milk")).categoryId).toBe(dairy.id);
+        expect((await productNamed(db, "Lait")).categoryId).toBe(dairy.id);
         expect(milk.categoryId).toBe(dairy.id);
 
         await db.category.create({ data: { name: "Dairy", active: true } });
         expect(await importCatalog(db, true)).toEqual([]);
         expect((await categoryNamed(db, "Dairy & Alternatives")).id).toBe(dairy.id);
+    }));
+
+it("renames the starter products in place, unless both names are in use", () =>
+    rolledBack(async (db) => {
+        await starterData(db);
+        const starters = await db.product.findMany();
+        const cheese = await productNamed(db, "Cheese");
+        const mine = await db.product.create({
+            data: { name: "fromage", active: true, categoryId: cheese.categoryId },
+        });
+        await importCatalog(db, true);
+
+        const french = new Map(RENAME_PRODUCTS.map(({ from, to }) => [from, to]));
+        const after = new Map((await db.product.findMany()).map((p) => [p.id, p.name]));
+        for (const { id, name } of starters.filter((p) => p.id !== cheese.id)) {
+            expect(after.get(id)).toBe(french.get(name) ?? name);
+        }
+        expect(after.get(cheese.id)).toBe("Cheese");
+        expect(after.get(mine.id)).toBe("fromage");
+        // Every starter product is one the catalog lists, so none gets a second, French copy.
+        const listed = Object.values(CATALOG)
+            .flatMap((c) => Object.values(c))
+            .flatMap((p) => Object.keys(p));
+        expect(
+            starters.map((p) => french.get(p.name) ?? p.name).filter((n) => !listed.includes(n)),
+        ).toEqual([]);
     }));
 
 it("stops at a name it can't tell apart", () =>
@@ -304,6 +330,12 @@ describe("the catalog", () => {
 
     it("has no category or product twice", () => {
         expect(() => assertNoRepeats(CATALOG)).not.toThrow();
+    });
+
+    it("lists every product that is renamed or moved", () => {
+        const listed = products.flatMap((p) => Object.keys(p));
+        const names = [...RENAME_PRODUCTS.map((r) => r.to), ...MOVE_PRODUCTS.map((m) => m.name)];
+        expect(names.filter((name) => !listed.includes(name))).toEqual([]);
     });
 
     it("compares names without case, accents or outer spaces, like the import (R1-24-F3)", () => {

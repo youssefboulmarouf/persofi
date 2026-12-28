@@ -112,7 +112,7 @@ It never connects to a retained database.
 
 Adds the categories, products and variants listed in `app/prisma/catalog.ts` to a database that already has data (the seed only fills an empty one). It adds what is missing, makes the few renames, moves and removals listed at the end of that file, and keeps everything else. Names are compared without case or accents, and a product that has variants gets no more.
 
-1. Review `app/prisma/catalog.ts` and remove what you don't want.
+1. Review `app/prisma/catalog.ts`. Products you turn out not to use can be deactivated in the app later.
 2. Export a backup (Settings → JSON export).
 3. Rebuild, so the container has the import: `docker compose up --build -d`
 4. See what it would do; this writes nothing: `docker compose exec api node dist/prisma/importCatalog.js`

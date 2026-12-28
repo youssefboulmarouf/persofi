@@ -922,6 +922,8 @@ Written, not run on the real data yet. `app/prisma/catalog.ts` is the list to re
 
 On the starter data it adds 63 categories and 234 products with variants, and gives the 29 existing products variants. Tidy-up: Dairy is renamed to Dairy & Alternatives, Sugar moves to Baking Supplies, Olive Oil to Oils & Vinegars and Baby Care to Family & Kids, and the unused Other > Miscellaneous is deleted.
 
+Product names are in the French of France, with the Canadian name in parentheses where it differs, e.g. "Myrtilles (Bleuets)" (user's choice, 2026-12-28); category names and variant descriptions stay in English. The starter products are renamed in place, so none is added twice.
+
 - [x] Without `--apply` it only reads; with it, it makes exactly the listed changes, and a second run makes none. Test: "lists the changes without writing, then makes exactly those, once".
 - [x] What the user changed stays. Test: "keeps what the user changed".
 - [x] Ambiguous names stop it. Test: "stops at a name it can't tell apart".
@@ -930,7 +932,8 @@ On the starter data it adds 63 categories and 234 products with variants, and gi
 - [x] The catalog's own names are compared the way the import compares them, before anything is written (review F3). Test: "compares names without case, accents or outer spaces…".
 - [x] A renamed category keeps its id and products; if both names are in use, neither is touched. Test: "renames a category in place, unless both names are in use".
 - [x] The catalog review (2026-12-27) is applied. Left out because they overlap with an entry in the list: Baking Paper (Parchment Paper), Frozen Fish Fillets (every fish has a frozen variant), First Aid Supplies as a product (it is a category), Car Wash (Car Maintenance), Childcare Supplies (Baby Care), Accommodation (Travel & Hotels), Charitable Giving (Donations).
-- [ ] The final list is approved by the user.
+- [x] A renamed starter product keeps its id; if both names are in use, neither is touched. Tests: "renames the starter products in place, unless both names are in use", "lists every product that is renamed or moved".
+- [ ] The final list is approved by the user. The content is kept as it is (2026-12-27): what to remove is decided after using the app for a while. The French names are still to be looked over.
 - [ ] It is run on the real data, after a backup.
 
 ### [ ] R1-25 — Deleting Catalog Data Never Changes Past Items (S)

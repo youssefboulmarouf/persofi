@@ -15,6 +15,7 @@ import {
     MOVE_PRODUCTS,
     REMOVE_CATEGORIES,
     RENAME_CATEGORIES,
+    RENAME_PRODUCTS,
 } from "./catalog";
 
 type Db = Prisma.TransactionClient;
@@ -93,6 +94,15 @@ export async function importCatalog(db: Db, apply: boolean): Promise<string[]> {
         if (apply) await db.category.update({ where: { id: existing.id }, data: { name: to } });
         categories.delete(keyOf(from));
         categories.set(keyOf(to), { ...existing, name: to });
+    }
+    for (const { from, to } of RENAME_PRODUCTS) {
+        const existing = products.get(keyOf(from));
+        // As above: with both names in use, neither is touched.
+        if (!existing || products.has(keyOf(to))) continue;
+        changes.push(`Rename product ${existing.name} to ${to}`);
+        if (apply) await db.product.update({ where: { id: existing.id }, data: { name: to } });
+        products.delete(keyOf(from));
+        products.set(keyOf(to), { ...existing, name: to });
     }
     const nameOf = new Map([...categories.values()].map((c) => [c.id, c.name]));
     const parentOf = new Map([...categories.values()].map((c) => [c.id, c.parentCategoryId]));
