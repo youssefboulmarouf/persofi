@@ -1,4 +1,5 @@
 import { ProductJson, ProductVariantJson } from "../model/PersofiModels";
+import { apiFailure } from "./apiFailure";
 
 export const fetchProducts = async (): Promise<ProductJson[]> => {
     const res = await fetch(`${process.env.REACT_APP_API_BASE_URL}/api/products`);
@@ -16,8 +17,7 @@ export const createProduct = async (product: ProductJson): Promise<ProductJson> 
         body: JSON.stringify(product),
     });
     if (!res.ok) {
-        console.log(res);
-        throw new Error("Failed to create product");
+        throw await apiFailure(res, "The product couldn't be saved.");
     }
     return res.json();
 };
@@ -29,10 +29,17 @@ export const updateProduct = async (product: ProductJson): Promise<ProductJson> 
         body: JSON.stringify(product),
     });
     if (!res.ok) {
-        console.log(res);
-        throw new Error("Failed to update product");
+        throw await apiFailure(res, "The product couldn't be saved.");
     }
     return res.json();
+};
+
+/** Changes only whether it is active, so edits made elsewhere since it was loaded stay. */
+export const deactivateProduct = async (id: number): Promise<void> => {
+    const res = await fetch(`${process.env.REACT_APP_API_BASE_URL}/api/products/${id}/deactivate`, {
+        method: "PUT",
+    });
+    if (!res.ok) throw await apiFailure(res, "The product couldn't be deactivated.");
 };
 
 export const deleteProduct = async (product: ProductJson): Promise<void> => {
@@ -40,8 +47,7 @@ export const deleteProduct = async (product: ProductJson): Promise<void> => {
         method: "DELETE",
     });
     if (!res.ok) {
-        console.log(res);
-        throw new Error("Failed to delete product");
+        throw await apiFailure(res, "The product couldn't be deleted.");
     }
 };
 
@@ -64,8 +70,7 @@ export const createProductVariant = async (
         body: JSON.stringify(variant),
     });
     if (!res.ok) {
-        console.log(res);
-        throw new Error("Failed to create product variant");
+        throw await apiFailure(res, "The variant couldn't be saved.");
     }
     return res.json();
 };
@@ -79,10 +84,17 @@ export const updateProductVariant = async (
         body: JSON.stringify(variant),
     });
     if (!res.ok) {
-        console.log(res);
-        throw new Error("Failed to update product variant");
+        throw await apiFailure(res, "The variant couldn't be saved.");
     }
     return res.json();
+};
+
+/** Changes only whether it is active, so edits made elsewhere since it was loaded stay. */
+export const deactivateProductVariant = async (id: number): Promise<void> => {
+    const res = await fetch(`${process.env.REACT_APP_API_BASE_URL}/api/variants/${id}/deactivate`, {
+        method: "PUT",
+    });
+    if (!res.ok) throw await apiFailure(res, "The variant couldn't be deactivated.");
 };
 
 export const deleteProductVariant = async (variant: ProductVariantJson): Promise<void> => {
@@ -90,7 +102,6 @@ export const deleteProductVariant = async (variant: ProductVariantJson): Promise
         method: "DELETE",
     });
     if (!res.ok) {
-        console.log(res);
-        throw new Error("Failed to delete product variant");
+        throw await apiFailure(res, "The variant couldn't be deleted.");
     }
 };

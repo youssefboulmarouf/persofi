@@ -1,7 +1,8 @@
 import { FC, useEffect, useMemo, useState } from "react";
-import { ModalTypeEnum, ProductJson, UintTypeEnum } from "../../model/PersofiModels";
+import { ModalTypeEnum, ProductJson } from "../../model/PersofiModels";
 import { getActionButton } from "../common/Utilities";
 import {
+    Alert,
     Autocomplete,
     Dialog,
     DialogActions,
@@ -18,10 +19,10 @@ import {
     useAddProduct,
     useUpdateProduct,
     useDeleteProduct,
-    useUpdateVariant,
+    useDeactivateProduct,
 } from "../../hooks/useProducts";
 import { useCategories } from "../../hooks/useCategories";
-import { useTransactions } from "../../hooks/useTransactions";
+import { ApiError } from "../../api/TransactionsApi";
 
 interface ProductDialogProps {
     selectedProduct: ProductJson;
@@ -40,17 +41,15 @@ export const ProductDialog: FC<ProductDialogProps> = ({
     const [isActive, setIsActive] = useState<boolean>(true);
     const [categoryId, setCategoryId] = useState<number>(0);
     const [isLoading, setIsLoading] = useState<boolean>(false);
+    const [failure, setFailure] = useState<string | null>(null);
 
     const { mutateAsync: addProduct } = useAddProduct();
     const { mutateAsync: updateProduct } = useUpdateProduct();
     const { mutateAsync: deleteProduct } = useDeleteProduct();
-    const { mutateAsync: updateVariant } = useUpdateVariant();
+    const { mutateAsync: deactivateProduct } = useDeactivateProduct();
 
     const { data: categoriesData } = useCategories();
     const categories = categoriesData || [];
-
-    const { data: transactionsData } = useTransactions();
-    const transactions = transactionsData || [];
 
     const categoryOptions = useMemo(() => {
         return categories.filter((c) => c.active).map((c) => ({ label: c.name, value: c.id }));
@@ -60,12 +59,17 @@ export const ProductDialog: FC<ProductDialogProps> = ({
         setProductName(selectedProduct.name ?? "");
         setIsActive(selectedProduct.active ?? true);
         setCategoryId(selectedProduct.categoryId ?? 0);
-    }, [selectedProduct, dialogType]);
+        setFailure(null);
+    }, [selectedProduct, dialogType, openDialog]);
 
     const handleSubmit = async () => {
-        if (productName == "") return;
+        if (dialogType !== ModalTypeEnum.DELETE && (productName.trim() === "" || !categoryId)) {
+            setFailure("Enter the product's name and choose its category.");
+            return;
+        }
 
         setIsLoading(true);
+        setFailure(null);
         try {
             if (dialogType === ModalTypeEnum.ADD) {
                 await addProduct({
@@ -76,6 +80,7 @@ export const ProductDialog: FC<ProductDialogProps> = ({
                     variants: [],
                 });
             } else if (dialogType === ModalTypeEnum.UPDATE) {
+                // Saved as inactive, its variants are deactivated with it by the server.
                 await updateProduct({
                     id: selectedProduct.id,
                     name: productName.trim(),
@@ -83,70 +88,26 @@ export const ProductDialog: FC<ProductDialogProps> = ({
                     categoryId: categoryId,
                     variants: selectedProduct.variants ?? [],
                 });
-
-                if (!isActive) {
-                    await Promise.all(
-                        selectedProduct.variants.map(
-                            async (vr) =>
-                                await updateVariant({
-                                    id: vr.id,
-                                    productId: vr.productId,
-                                    unitSize: vr.unitSize,
-                                    unitType: vr.unitType,
-                                    description: vr.description,
-                                    active: false,
-                                }),
-                        ),
-                    );
-                }
             } else if (dialogType === ModalTypeEnum.DELETE) {
-                const productTransactions = transactions
-                    .flatMap((tr) => tr.items)
-                    .filter(
-                        (item) =>
-                            item.variantId &&
-                            selectedProduct.variants.map((vr) => vr.id).includes(item.variantId),
-                    );
-                if (selectedProduct.variants.length > 0 || productTransactions.length > 0) {
-                    console.log(
-                        `Product with [id=${selectedProduct.id}] have ${selectedProduct.variants.length} variants, and have ${productTransactions.length} transactions, deactivate instead of delete`,
-                    );
-                    await Promise.all(
-                        selectedProduct.variants.map(
-                            async (vr) =>
-                                await updateVariant({
-                                    id: vr.id,
-                                    productId: vr.productId,
-                                    unitSize: vr.unitSize,
-                                    unitType: vr.unitType,
-                                    description: vr.description,
-                                    active: false,
-                                }),
-                        ),
-                    );
-
-                    await updateProduct({
-                        id: selectedProduct.id,
-                        name: selectedProduct.name.trim(),
-                        active: false,
-                        categoryId: selectedProduct.categoryId,
-                        variants: selectedProduct.variants ?? [],
-                    });
-                } else {
+                try {
                     await deleteProduct(selectedProduct);
+                } catch (err) {
+                    if (!(err instanceof ApiError) || err.code !== "PRODUCT_IN_USE") throw err;
+                    // Past items must keep their variant: deactivate it all instead.
+                    await deactivateProduct(selectedProduct.id);
                 }
             }
+            emptyForm();
         } catch (err) {
-            console.log(`Error while ${dialogType} product`, err);
+            setFailure(err instanceof Error ? err.message : String(err));
         } finally {
             setIsLoading(false);
-            emptyForm();
         }
     };
 
     const emptyForm = () => {
         setProductName("");
-        setCategoryId(categoryOptions[0].value);
+        setCategoryId(0);
         setIsActive(true);
 
         closeDialog();
@@ -163,6 +124,11 @@ export const ProductDialog: FC<ProductDialogProps> = ({
             </DialogTitle>
 
             <DialogContent>
+                {failure && (
+                    <Alert severity="error" sx={{ mb: 2 }}>
+                        {failure}
+                    </Alert>
+                )}
                 {isLoading ? (
                     <LoadingComponent message={"Processing..."} />
                 ) : (

@@ -936,14 +936,22 @@ Product names are in the French of France, with the Canadian name in parentheses
 - [ ] The final list is approved by the user. The content is kept as it is (2026-12-27): what to remove is decided after using the app for a while. The French names are still to be looked over.
 - [ ] It is run on the real data, after a backup.
 
-### [ ] R1-25 — Deleting Catalog Data Never Changes Past Items (S)
+### [x] R1-25 — Deleting Catalog Data Never Changes Past Items (S)
 
-The category dialog deactivates a category used by two or more items, but deletes it when exactly one item uses it (`categoryTransactions.length > 1` in `CategoryDialog.tsx`). The database then clears the category on that item, also on a processed transaction. The dialogs decide from the loaded transactions list, and the server doesn't check at all, for categories, products or variants.
+Done 2026-12-28. Before: the category dialog deactivated a category used by two or more items, but deleted it when exactly one item uses it (`categoryTransactions.length > 1` in `CategoryDialog.tsx`). The database then clears the category on that item, also on a processed transaction. The dialogs decide from the loaded transactions list, and the server doesn't check at all, for categories, products or variants.
 
-- [ ] The server refuses (409, own code) to delete a category, product or variant that an item uses, and a category that a product or recurring payment uses. Nothing is written.
-- [ ] The check and the delete are one database transaction.
-- [ ] The dialogs deactivate instead when refused, as the account dialog does.
-- [ ] The category, product and variant dialogs show why a save failed. Today they close as if it had worked. A variant without a description says so instead of ignoring the button.
+- [x] The server refuses (409, own code) to delete a category, product or variant that an item uses, and a category that a product or recurring payment uses. Nothing is written. Codes: `CATEGORY_IN_USE`, `PRODUCT_IN_USE`, `VARIANT_IN_USE`. A category in use is refused also when it has subcategories, and those stay as they are (review F1). Tests (`catalogDeletes.integration.test.ts`): "used by … is refused", "… is refused when it has subcategories too, and those stay", "is refused, with all its variants, …".
+- [x] The check and the delete are one database transaction, with the row locked. Tests: "the delete of its … waits, then is refused" (forced overlap, all three).
+- [x] The dialogs deactivate instead when refused, as the account dialog does. Tests (`CatalogDialogs.test.tsx`): "deactivates a … that is in use, sending none of its values", "says that a … in use couldn't be deactivated, and stays open".
+- [x] Deactivating a product takes the variants it has now along in one database transaction, by hand and after a refused delete (review F2). Tests: "a product changes entirely or not at all: …" (forced failure), "a product saved as inactive takes along variants the client didn't know", "deactivates a product by hand in one request".
+- [x] Deactivating changes only active flags, never values another tab has saved since (review F3): `PUT /api/{categories,products,variants}/:id/deactivate`, without a body. Tests: "a category changes only its flag and its subcategories'", "a product changes only its flag and those of the variants it has now", "a variant changes only its flag".
+- [x] A write that waits too long for another transaction answers 409 `POSTING_CONFLICT`, not 500, for every path through `runPosting`. Test: the forced failure above.
+- [x] The category, product and variant dialogs show why a save failed and keep the form. A variant without a description says so instead of ignoring the button, and can still be deleted. Tests: "says that a … couldn't be saved, and keeps the form", "says what a variant is missing…", "deletes a variant that has no description".
+- [x] A size the product already has is refused (409 `VARIANT_EXISTS`) instead of failing with a 500, so the dialog can say why. Test: "can't repeat a size the product has…".
+
+Changed on the way: deleting a product no item uses now deletes it with its variants; before, any variant meant it was only deactivated. Policy for a category with subcategories: deleting it deactivates it and its direct subcategories, whether it is unused (the server does it) or in use (refused, then the dialog deactivates it). Unticking Active in the edit dialog still changes that category only.
+
+Not covered: brands and stores have the same `length > 1` check in their dialogs and no check on the server.
 
 ### [ ] R1-26 — Exact Sizes (S)
 

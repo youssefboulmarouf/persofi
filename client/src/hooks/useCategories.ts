@@ -5,6 +5,7 @@ import {
     createCategory,
     updateCategory,
     deleteCategory,
+    deactivateCategory,
 } from "../api/CategoriesApi";
 
 export const useCategories = () => {
@@ -29,6 +30,16 @@ export const useUpdateCategory = () => {
     const queryClient = useQueryClient();
     return useMutation({
         mutationFn: updateCategory,
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ["categories"] });
+        },
+    });
+};
+
+export const useDeactivateCategory = () => {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: deactivateCategory,
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["categories"] });
         },

@@ -2,6 +2,7 @@ import { FC, useEffect, useMemo, useState } from "react";
 import { CategoryJson, ModalTypeEnum } from "../../model/PersofiModels";
 import { getActionButton } from "../common/Utilities";
 import {
+    Alert,
     Autocomplete,
     Dialog,
     DialogActions,
@@ -19,8 +20,9 @@ import {
     useAddCategory,
     useUpdateCategory,
     useDeleteCategory,
+    useDeactivateCategory,
 } from "../../hooks/useCategories";
-import { useTransactions } from "../../hooks/useTransactions";
+import { ApiError } from "../../api/TransactionsApi";
 
 interface CategoryDialogProps {
     selectedCategory: CategoryJson;
@@ -39,16 +41,15 @@ export const CategoryDialog: FC<CategoryDialogProps> = ({
     const [isActive, setIsActive] = useState<boolean>(true);
     const [parent, setParent] = useState<number | null>(null);
     const [isLoading, setIsLoading] = useState<boolean>(false);
+    const [failure, setFailure] = useState<string | null>(null);
 
     const { mutateAsync: addCategory } = useAddCategory();
     const { mutateAsync: updateCategory } = useUpdateCategory();
     const { mutateAsync: deleteCategory } = useDeleteCategory();
+    const { mutateAsync: deactivateCategory } = useDeactivateCategory();
 
     const { data: categoriesData } = useCategories();
     const categories = categoriesData || [];
-
-    const { data: transactionsData } = useTransactions();
-    const transactions = transactionsData || [];
 
     const parentOptions = useMemo(() => {
         // Allow selecting no parent (null) or any other category (excluding self when updating)
@@ -62,12 +63,17 @@ export const CategoryDialog: FC<CategoryDialogProps> = ({
         setCategoryName(selectedCategory.name ?? "");
         setIsActive(selectedCategory.active ?? true);
         setParent(selectedCategory.parentCategoryId ?? null);
-    }, [selectedCategory, dialogType]);
+        setFailure(null);
+    }, [selectedCategory, dialogType, openDialog]);
 
     const handleSubmit = async () => {
-        if (categoryName == "") return;
+        if (categoryName.trim() === "") {
+            setFailure("Enter the category's name.");
+            return;
+        }
 
         setIsLoading(true);
+        setFailure(null);
         try {
             if (dialogType === ModalTypeEnum.ADD) {
                 await addCategory({
@@ -84,29 +90,19 @@ export const CategoryDialog: FC<CategoryDialogProps> = ({
                     parentCategoryId: parent,
                 });
             } else if (dialogType === ModalTypeEnum.DELETE) {
-                const categoryTransactions = transactions
-                    .flatMap((tr) => tr.items)
-                    .filter((item) => item.categoryId === selectedCategory.id);
-
-                if (categoryTransactions.length > 1) {
-                    console.log(
-                        `Category with [id=${selectedCategory.id}] have ${categoryTransactions.length} transactions, deactivate instead of delete`,
-                    );
-                    await updateCategory({
-                        id: selectedCategory.id,
-                        name: categoryName.trim(),
-                        active: false,
-                        parentCategoryId: parent,
-                    });
-                } else {
+                try {
                     await deleteCategory(selectedCategory);
+                } catch (err) {
+                    if (!(err instanceof ApiError) || err.code !== "CATEGORY_IN_USE") throw err;
+                    // What uses it must keep it: deactivate it instead.
+                    await deactivateCategory(selectedCategory.id);
                 }
             }
+            emptyForm();
         } catch (err) {
-            console.log(`Error while ${dialogType} category`, err);
+            setFailure(err instanceof Error ? err.message : String(err));
         } finally {
             setIsLoading(false);
-            emptyForm();
         }
     };
 
@@ -129,6 +125,11 @@ export const CategoryDialog: FC<CategoryDialogProps> = ({
             </DialogTitle>
 
             <DialogContent>
+                {failure && (
+                    <Alert severity="error" sx={{ mb: 2 }}>
+                        {failure}
+                    </Alert>
+                )}
                 {isLoading ? (
                     <LoadingComponent message={"Processing..."} />
                 ) : (

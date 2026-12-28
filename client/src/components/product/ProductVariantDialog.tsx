@@ -2,6 +2,7 @@ import { FC, useEffect, useMemo, useState } from "react";
 import { ModalTypeEnum, ProductVariantJson, UintTypeEnum } from "../../model/PersofiModels";
 import { getActionButton } from "../common/Utilities";
 import {
+    Alert,
     Autocomplete,
     Dialog,
     DialogActions,
@@ -19,8 +20,9 @@ import {
     useAddVariant,
     useUpdateVariant,
     useDeleteVariant,
+    useDeactivateVariant,
 } from "../../hooks/useProducts";
-import { useTransactions } from "../../hooks/useTransactions";
+import { ApiError } from "../../api/TransactionsApi";
 
 interface ProductVariantDialogProps {
     selectedVariant: ProductVariantJson;
@@ -41,16 +43,15 @@ export const ProductVariantDialog: FC<ProductVariantDialogProps> = ({
     const [description, setDescription] = useState<string>("");
     const [isActive, setIsActive] = useState<boolean>(true);
     const [isLoading, setIsLoading] = useState<boolean>(false);
+    const [failure, setFailure] = useState<string | null>(null);
 
     const { mutateAsync: addVariant } = useAddVariant();
     const { mutateAsync: updateVariant } = useUpdateVariant();
     const { mutateAsync: deleteVariant } = useDeleteVariant();
+    const { mutateAsync: deactivateVariant } = useDeactivateVariant();
 
     const { data: productsData } = useProducts();
     const products = productsData || [];
-
-    const { data: transactionsData } = useTransactions();
-    const transactions = transactionsData || [];
 
     const productOptions = useMemo(() => {
         return products.filter((p) => p.active).map((p) => ({ label: p.name, value: p.id }));
@@ -62,57 +63,48 @@ export const ProductVariantDialog: FC<ProductVariantDialogProps> = ({
         setUnitType(selectedVariant.unitType ?? UintTypeEnum.KG);
         setDescription(selectedVariant.description ?? "");
         setIsActive(selectedVariant.active ?? true);
-    }, [selectedVariant, dialogType]);
+        setFailure(null);
+    }, [selectedVariant, dialogType, openDialog]);
 
     const handleSubmit = async () => {
-        if (unitType == null || unitSize == 0 || description == "" || productId == null) return;
-        setIsLoading(true);
-
+        setFailure(null);
         try {
-            if (dialogType === ModalTypeEnum.ADD) {
-                await addVariant({
-                    id: 0,
-                    productId: productId!,
-                    unitSize,
-                    unitType,
-                    description,
-                    active: isActive,
-                });
-            } else if (dialogType === ModalTypeEnum.UPDATE) {
-                await updateVariant({
-                    id: selectedVariant.id,
-                    productId: productId!,
-                    unitSize,
-                    unitType,
-                    description,
-                    active: isActive,
-                });
-            } else if (dialogType === ModalTypeEnum.DELETE) {
-                const variantTransactions = transactions
-                    .flatMap((tr) => tr.items)
-                    .filter((item) => item.variantId && selectedVariant.id === item.variantId);
-
-                if (variantTransactions.length > 0) {
-                    console.log(
-                        `Variant with [id=${selectedVariant.id}] have ${variantTransactions.length} transactions, deactivate instead of delete`,
-                    );
-                    await updateVariant({
-                        id: selectedVariant.id,
-                        productId: selectedVariant.productId,
-                        unitSize: selectedVariant.unitSize,
-                        unitType: selectedVariant.unitType,
-                        description: selectedVariant.description,
-                        active: false,
-                    });
-                } else {
+            if (dialogType === ModalTypeEnum.DELETE) {
+                setIsLoading(true);
+                try {
                     await deleteVariant(selectedVariant);
+                } catch (err) {
+                    if (!(err instanceof ApiError) || err.code !== "VARIANT_IN_USE") throw err;
+                    // Past items must keep it: deactivate it instead.
+                    await deactivateVariant(selectedVariant.id);
                 }
+            } else {
+                const missing = [
+                    !productId && "a product",
+                    !(unitSize > 0) && "a size above zero",
+                    !unitType && "a unit",
+                    description.trim() === "" && "a description",
+                ].filter(Boolean);
+                if (!productId || !unitType || missing.length > 0) {
+                    setFailure(`Enter ${missing.join(", ")}.`);
+                    return;
+                }
+                setIsLoading(true);
+                const values = {
+                    productId,
+                    unitSize,
+                    unitType,
+                    description: description.trim(),
+                    active: isActive,
+                };
+                if (dialogType === ModalTypeEnum.ADD) await addVariant({ id: 0, ...values });
+                else await updateVariant({ id: selectedVariant.id, ...values });
             }
+            closeDialog();
         } catch (err) {
-            console.log(`Error while ${dialogType} variant`, err);
+            setFailure(err instanceof Error ? err.message : String(err));
         } finally {
             setIsLoading(false);
-            closeDialog();
         }
     };
 
@@ -125,6 +117,11 @@ export const ProductVariantDialog: FC<ProductVariantDialogProps> = ({
             </DialogTitle>
 
             <DialogContent>
+                {failure && (
+                    <Alert severity="error" sx={{ mb: 2 }}>
+                        {failure}
+                    </Alert>
+                )}
                 {isLoading ? (
                     <LoadingComponent message={"Processing..."} />
                 ) : (
@@ -186,12 +183,7 @@ export const ProductVariantDialog: FC<ProductVariantDialogProps> = ({
             </DialogContent>
 
             <DialogActions>
-                {getActionButton(
-                    dialogType,
-                    handleSubmit,
-                    `${dialogType} Variant`,
-                    unitSize === 0 || isLoading,
-                )}
+                {getActionButton(dialogType, handleSubmit, `${dialogType} Variant`, isLoading)}
                 <Button variant="outlined" onClick={closeDialog}>
                     Cancel
                 </Button>

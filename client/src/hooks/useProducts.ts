@@ -9,6 +9,8 @@ import {
     createProductVariant,
     updateProductVariant,
     deleteProductVariant,
+    deactivateProduct,
+    deactivateProductVariant,
 } from "../api/ProductsApi";
 import { ProductJson } from "../model/PersofiModels";
 
@@ -47,6 +49,16 @@ export const useUpdateProduct = () => {
     });
 };
 
+export const useDeactivateProduct = () => {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: deactivateProduct,
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ["products"] });
+        },
+    });
+};
+
 export const useDeleteProduct = () => {
     const queryClient = useQueryClient();
     return useMutation({
@@ -71,6 +83,16 @@ export const useUpdateVariant = () => {
     const queryClient = useQueryClient();
     return useMutation({
         mutationFn: updateProductVariant,
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ["products"] });
+        },
+    });
+};
+
+export const useDeactivateVariant = () => {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: deactivateProductVariant,
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["products"] });
         },

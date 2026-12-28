@@ -91,7 +91,15 @@ export async function runPosting<T>(
     } catch (error) {
         const code = (error as { code?: string }).code;
         const mysqlCode = String((error as { meta?: { code?: string | number } }).meta?.code ?? "");
-        if (code === "P2034" || (code === "P2010" && ["1205", "1213"].includes(mysqlCode))) {
+        // A lock wait that times out in a model write (not raw SQL) has no code, only this text.
+        const timedOut =
+            error instanceof Prisma.PrismaClientUnknownRequestError &&
+            /MysqlError \{ code: 1205,/.test(error.message);
+        if (
+            code === "P2034" ||
+            (code === "P2010" && ["1205", "1213"].includes(mysqlCode)) ||
+            timedOut
+        ) {
             throw new AppError(
                 "PostingConflict",
                 409,

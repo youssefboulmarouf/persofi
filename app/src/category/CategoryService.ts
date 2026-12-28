@@ -1,8 +1,9 @@
-import { BaseService } from "../utilities/BaseService";
+import { BaseService, DbClient } from "../utilities/BaseService";
 import { CategoryJson } from "./CategoryJson";
 import NotFoundError from "../utilities/errors/NotFoundError";
 import BadRequestError from "../utilities/errors/BadRequestError";
-import AppError from "../utilities/errors/AppError";
+import ConflictError from "../utilities/errors/ConflictError";
+import { runPosting } from "../transaction/PostingLocks";
 
 export class CategoryService extends BaseService {
     constructor() {
@@ -61,37 +62,57 @@ export class CategoryService extends BaseService {
         );
     }
 
+    /** Deactivates a category and its subcategories; nothing else about them changes. */
+    async deactivate(id: number): Promise<CategoryJson> {
+        this.logger.log(`Deactivate category with [id=${id}]`);
+
+        return runPosting(async (tx) => {
+            await this.deactivateWithSubcategories(tx, id);
+            const category = await tx.category.findUnique({ where: { id } });
+            NotFoundError.throwIf(!category, `Category with [id:${id}] not found`);
+            return CategoryJson.from(category);
+        });
+    }
+
+    private async deactivateWithSubcategories(tx: DbClient, id: number): Promise<void> {
+        await tx.category.updateMany({
+            where: { OR: [{ id }, { parentCategoryId: id }] },
+            data: { active: false },
+        });
+    }
+
+    /**
+     * Deletes a category nothing uses. The database would clear a deleted category on the items
+     * that have it, so one in use is refused, also when it has subcategories. An unused one with
+     * subcategories is deactivated along with them instead.
+     */
     async delete(id: number): Promise<void> {
         this.logger.log(`Delete category with [id=${id}]`);
-        const childrenCount = await this.prisma.category.findMany({
-            where: { parentCategoryId: id },
-        });
 
-        if (childrenCount.length > 0) {
-            this.logger.log(
-                `Category with [id=${id}] have [id=${childrenCount.length}] children, will deactivate instead of deleting`,
+        await runPosting(async (tx) => {
+            // Saving anything that refers to the category locks its row too: one under way is
+            // waited for and then counted, and a later one waits until this is done.
+            await tx.$queryRaw`SELECT id FROM Category WHERE id = ${id} FOR UPDATE`;
+            const category = await tx.category.findUnique({ where: { id } });
+            NotFoundError.throwIf(!category, `Category with [id:${id}] not found`);
+
+            const where = { categoryId: id };
+            const uses =
+                (await tx.transactionItem.count({ where })) +
+                (await tx.product.count({ where })) +
+                (await tx.recurringPayment.count({ where }));
+            ConflictError.throwIf(
+                uses > 0,
+                `${category!.name} is used by transactions, products or recurring payments, so ` +
+                    "it can't be deleted. Deactivate it instead.",
+                "CATEGORY_IN_USE",
             );
-            await this.prisma.category.updateMany({
-                where: {
-                    OR: [{ id }, { parentCategoryId: id }],
-                },
-                data: {
-                    active: false,
-                },
-            });
-        } else {
-            this.logger.log(`Deleting category with [id=${id}]`);
-            try {
-                await this.prisma.category.delete({
-                    where: { id },
-                });
-            } catch (e: any) {
-                throw new AppError(
-                    "Runtime Error",
-                    500,
-                    `Unable to delete category that is tied to other entities: ${e.message}.`,
-                );
+            if ((await tx.category.count({ where: { parentCategoryId: id } })) > 0) {
+                this.logger.log(`Category with [id=${id}] has subcategories, deactivating them`);
+                await this.deactivateWithSubcategories(tx, id);
+                return;
             }
-        }
+            await tx.category.delete({ where: { id } });
+        });
     }
 }
