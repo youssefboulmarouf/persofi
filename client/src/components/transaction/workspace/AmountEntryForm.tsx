@@ -1,4 +1,4 @@
-import { FC, FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { FC, FormEvent, useEffect, useRef, useState } from "react";
 import {
     Alert,
     Autocomplete,
@@ -15,7 +15,7 @@ import { SaveMode } from "../../../api/TransactionsApi";
 import { SaveActions, SaveFailureAlert, useWorkspaceSave } from "./workspaceSave";
 import { dateOnly, moneyText } from "./drafts";
 import { todayLocal } from "./quickExpense";
-import { byName } from "./lists";
+import { choices, nameOf } from "./lists";
 import {
     ACCOUNT_SIDES,
     AccountSide,
@@ -40,15 +40,6 @@ export const AmountEntryForm: FC<{ type: AmountEntryType; draft?: TransactionJso
 }) => {
     const sides = ACCOUNT_SIDES[type];
     const { accounts: accountsQuery } = useWorkspaceReferences();
-    const active = useMemo(
-        () => byName<AccountJson>(accountsQuery.data ?? []),
-        [accountsQuery.data],
-    );
-    const optionsFor = (side: AccountSide) =>
-        active.filter((account) => side.accountTypes.includes(account.accountType));
-    const fromOptions = sides.from ? optionsFor(sides.from) : [];
-    const toOptions = optionsFor(sides.to);
-
     const { save, savingMode, failure, edited } = useWorkspaceSave(draft?.id ?? null);
 
     const [input, setInput] = useState<AmountEntryInput>(() =>
@@ -64,14 +55,28 @@ export const AmountEntryForm: FC<{ type: AmountEntryType; draft?: TransactionJso
     );
     const [showErrors, setShowErrors] = useState(false);
 
+    // What the draft was saved with, until the user changes it: it stays, also when it was
+    // deactivated since (R1-31).
+    const keptFromId =
+        draft && input.fromAccountId === draft.payAccountId ? input.fromAccountId : null;
+    const keptToId =
+        draft && input.toAccountId === draft.counterpartyAccountId ? input.toAccountId : null;
+    const accounts = accountsQuery.data;
+    const optionsFor = (side: AccountSide, keptId: number | null) =>
+        choices(accounts, keptId).filter((account) =>
+            side.accountTypes.includes(account.accountType),
+        );
+    const fromOptions = sides.from ? optionsFor(sides.from, keptFromId) : [];
+    const toOptions = optionsFor(sides.to, keptToId);
+
     // Only an account its picker shows counts (the R1-14 rule): validation and the request
-    // match what the form displays.
+    // match what the form displays. Until the accounts have loaded, the draft's own count.
     const fromAccount = fromOptions.find((a) => a.id === input.fromAccountId) ?? null;
     const toAccount = toOptions.find((a) => a.id === input.toAccountId) ?? null;
     const shownInput: AmountEntryInput = {
         ...input,
-        fromAccountId: fromAccount?.id ?? null,
-        toAccountId: toAccount?.id ?? null,
+        fromAccountId: fromAccount?.id ?? (accounts ? null : keptFromId),
+        toAccountId: toAccount?.id ?? (accounts ? null : keptToId),
     };
     const errors: AmountEntryErrors = validateAmountEntry(type, shownInput);
     // A failed save's field (R1-09), as this form names it. Cleared by the next edit.
@@ -140,14 +145,14 @@ export const AmountEntryForm: FC<{ type: AmountEntryType; draft?: TransactionJso
             options={options}
             value={value}
             onChange={(_e, account) => set(field, account?.id ?? null)}
-            getOptionLabel={(account) => account.name}
+            getOptionLabel={nameOf}
             // A transfer can't go back into the account it comes from.
             getOptionDisabled={(account) =>
                 field === "toAccountId" && sides.from !== null && account.id === input.fromAccountId
             }
             renderOption={({ key, ...props }, account) => (
                 <li key={key} {...props}>
-                    <Box sx={{ flexGrow: 1 }}>{account.name}</Box>
+                    <Box sx={{ flexGrow: 1 }}>{nameOf(account)}</Box>
                     {side.accountTypes.length > 1 && (
                         <Typography variant="body2" color="text.secondary" component="span">
                             {account.accountType}

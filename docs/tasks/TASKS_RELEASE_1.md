@@ -987,7 +987,7 @@ Done 2026-12-29. `CategoryPicker` is shared by transaction items, products and r
 - [x] Parents with the same name, from before R1-27, are separate groups (review F2): groups go by id, and repeated names show it ("Transport (#11)"). Tests: "keeps two parents with the same name apart, and saves the right one", "tell apart categories with the same name, in any case".
 - [x] Adding up by parent on the dashboard stays in F1 (reporting): the dashboard is unchanged.
 
-Not covered: the category filter on the products page and the parent picker in the category dialog are still plain lists. A draft still loses an account, store, person, variant or brand that was deactivated since, when it is saved again.
+Not covered: the category filter on the products page and the parent picker in the category dialog are still plain lists. Drafts keeping other things deactivated since: see R1-31.
 
 ### [x] R1-29 — Deleting Brands, Stores and People Never Changes Past Transactions (S)
 
@@ -1007,6 +1007,15 @@ Done 2026-12-29. Found in the R1-29 review. The Add dialogs for brands, stores, 
 - [x] The submitted value is stored; left out, the entry is active. Test: "with active … stores …".
 - [x] A value that isn't true or false is refused (400, field `active`) and nothing is written. Test: "refuses active … and writes nothing".
 
+### [x] R1-31 — Drafts Keep What Was Deactivated Since (S)
+
+Done 2026-12-29. Follow-up of R1-28 and R1-29. The workspace treated an account, store, person, variant or brand that was deactivated since, or whose list hadn't loaded, as unset. Saving the draft again cleared the store, person, variant or brand without a word, and asked for a new account. Client only: the server doesn't refuse inactive ones. Refunds copy them from the original expense and weren't affected. Tests are in `InactiveReferences.test.tsx`.
+
+- [x] An expense, income, transfer or credit payment draft keeps them, shown as "(inactive)", until the user clears or replaces them. A variant of a deactivated product counts as inactive too. Tests: "keeps what was deactivated since, and says so", "drops them when the user clears them", "keeps an inactive account".
+- [x] Inactive ones can't be chosen again, for another item, or copied to one. Tests: "offers no other inactive one, and not the kept one again once it is replaced", "doesn't pass an inactive variant or brand on to a copy, but keeps its own".
+- [x] They are kept when the draft is saved before their lists have loaded, or when a list failed. Tests: "keeps everything when it is saved before the lists have loaded", "keeps what is in a list that failed to load", "keeps its accounts when it is saved before they have loaded".
+- [x] A new expense still ignores a remembered account or person that is inactive (R1-14). Test: "starts a new expense without a remembered account or person that is inactive".
+
 ---
 
 ## Dependency Overview
@@ -1024,7 +1033,7 @@ Done 2026-12-29. Found in the R1-29 review. The Add dialogs for brands, stores, 
                        R1-18, R1-19 ─► R1-20 ─► R1-21 ─► Release 1
 
     After sign-off: R1-22 ─► R1-23 ─► R2A ─► R2B
-    Before R2B:     R1-24 to R1-30 (independent of each other)
+    Before R2B:     R1-24 to R1-31 (independent of each other)
 
 ## Out of Scope for Release 1
 

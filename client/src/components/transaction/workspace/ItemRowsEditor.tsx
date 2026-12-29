@@ -27,6 +27,7 @@ import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import { BrandJson, CategoryJson } from "../../../model/PersofiModels";
 import { CategoryPicker } from "../../common/CategoryPicker";
+import { nameOf } from "./lists";
 import { formatCents } from "./quickExpense";
 import {
     ItemAllocation,
@@ -42,6 +43,8 @@ import {
 export interface VariantOption {
     id: number;
     label: string;
+    /** Whether it and its product are active. */
+    active: boolean;
     /** The product's category, offered when the row has none yet. */
     categoryId: number;
 }
@@ -78,6 +81,7 @@ interface ItemRowsProps {
     errors: Map<string, ItemErrors>;
     showErrors: boolean;
     allocation: ItemAllocation;
+    /** The active ones, and any inactive one a row may keep; only that row offers it. */
     categories: CategoryJson[];
     variants: VariantOption[];
     brands: BrandJson[];
@@ -126,15 +130,21 @@ export const ItemRows: FC<ItemRowsProps> = ({
         setCleared(null);
     };
 
-    /** The category's id, or null when it is inactive or unknown. */
-    const activeId = (id: number | null) =>
-        categories.some((c) => c.id === id && c.active) ? id : null;
+    /** The id, or null when it is inactive or unknown. */
+    const activeId = (list: { id: number; active: boolean }[], id: number | null) =>
+        list.some((entry) => entry.id === id && entry.active) ? id : null;
 
     const add = (afterKey?: string, copyOf?: ItemRow) => {
         const key = newKey();
         const row = copyOf
-            ? // A copy is a new item, and those can't get an inactive category.
-              { ...copyOf, key, categoryId: activeId(copyOf.categoryId) }
+            ? // A copy is a new item, and those can't get anything inactive.
+              {
+                  ...copyOf,
+                  key,
+                  categoryId: activeId(categories, copyOf.categoryId),
+                  variantId: activeId(variants, copyOf.variantId),
+                  brandId: activeId(brands, copyOf.brandId),
+              }
             : emptyRow(key);
         setRows((previous) => {
             const at = afterKey ? previous.findIndex((r) => r.key === afterKey) + 1 : 0;
@@ -313,7 +323,7 @@ export const ItemRows: FC<ItemRowsProps> = ({
                                 </Grid>
                                 <Grid size={{ xs: 12, md: 4 }}>
                                     <Autocomplete
-                                        options={variants}
+                                        options={variants.filter((v) => v.active || v === variant)}
                                         value={variant}
                                         onChange={(_e, v) =>
                                             update(row.key, (r) => ({
@@ -321,10 +331,13 @@ export const ItemRows: FC<ItemRowsProps> = ({
                                                 variantId: v?.id ?? null,
                                                 // The product's category, unless the row has one.
                                                 categoryId:
-                                                    r.categoryId ?? activeId(v?.categoryId ?? null),
+                                                    r.categoryId ??
+                                                    activeId(categories, v?.categoryId ?? null),
                                             }))
                                         }
-                                        getOptionLabel={(v) => v.label}
+                                        getOptionLabel={(v) =>
+                                            v.active ? v.label : `${v.label} (inactive)`
+                                        }
                                         isOptionEqualToValue={(a, b) => a.id === b.id}
                                         autoHighlight
                                         size="small"
@@ -343,7 +356,7 @@ export const ItemRows: FC<ItemRowsProps> = ({
                                 </Grid>
                                 <Grid size={{ xs: 12, md: 4 }}>
                                     <Autocomplete
-                                        options={brands}
+                                        options={brands.filter((b) => b.active || b === brand)}
                                         value={brand}
                                         onChange={(_e, b) =>
                                             update(row.key, (r) => ({
@@ -351,7 +364,7 @@ export const ItemRows: FC<ItemRowsProps> = ({
                                                 brandId: b?.id ?? null,
                                             }))
                                         }
-                                        getOptionLabel={(b) => b.name}
+                                        getOptionLabel={nameOf}
                                         isOptionEqualToValue={(a, b) => a.id === b.id}
                                         autoHighlight
                                         size="small"

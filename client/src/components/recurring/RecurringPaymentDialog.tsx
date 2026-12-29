@@ -19,7 +19,7 @@ import { usePersons } from "../../hooks/usePersons";
 import { useStores } from "../../hooks/useStores";
 import { useSaveRecurringPayment } from "../../hooks/useRecurringPayments";
 import { CategoryPicker } from "../common/CategoryPicker";
-import { byName, joinNames } from "../transaction/workspace/lists";
+import { Choice, choices, joinNames, nameOf } from "../transaction/workspace/lists";
 import { parseMoney, todayLocal } from "../transaction/workspace/quickExpense";
 
 interface RecurringPaymentDialogProps {
@@ -29,14 +29,6 @@ interface RecurringPaymentDialogProps {
 }
 
 type Field = keyof RecurringPaymentInput;
-type Choice = { id: number; name: string; active: boolean };
-
-/** Active entries, plus the one already chosen even if it was deactivated since. */
-const choices = <T extends Choice>(list: T[] | undefined, chosen: number | null): T[] => {
-    const all = list ?? [];
-    const current = all.find((entry) => entry.id === chosen && !entry.active);
-    return current ? [current, ...byName(all)] : byName(all);
-};
 
 /** Mounted only while open, so it always starts from `payment`. */
 export const RecurringPaymentDialog: FC<RecurringPaymentDialogProps> = ({ payment, onClose }) => {
@@ -139,7 +131,7 @@ export const RecurringPaymentDialog: FC<RecurringPaymentDialogProps> = ({ paymen
                 options={options}
                 value={options.find((entry) => entry.id === value) ?? null}
                 onChange={(_e, entry) => set(entry?.id ?? null)}
-                getOptionLabel={(entry) => (entry.active ? entry.name : `${entry.name} (inactive)`)}
+                getOptionLabel={nameOf}
                 getOptionKey={(entry) => entry.id}
                 isOptionEqualToValue={(a, b) => a.id === b.id}
                 autoHighlight

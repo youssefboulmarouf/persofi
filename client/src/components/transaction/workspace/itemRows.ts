@@ -188,7 +188,7 @@ export function allocationOf(subtotalCents: number | null, rows: ItemRow[]): Ite
 export interface ItemReferences {
     categoryIds: Set<number>;
     brandIds: Set<number>;
-    /** Active variants, with the label used as a description when none was typed. */
+    /** Variants an item may have, with the label used as a description when none was typed. */
     variantLabels: Map<number, string>;
 }
 

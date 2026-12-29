@@ -12,13 +12,7 @@ import {
 } from "@mui/material";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import ExpandLessIcon from "@mui/icons-material/ExpandLess";
-import {
-    AccountJson,
-    BrandJson,
-    PersonJson,
-    StoreJson,
-    TransactionJson,
-} from "../../../model/PersofiModels";
+import { TransactionJson } from "../../../model/PersofiModels";
 import { useWorkspaceReferences } from "./workspaceReferences";
 import { ItemInputs, ItemRows, VariantOption, inputId } from "./ItemRowsEditor";
 import { ItemErrors, ItemRow, allocationOf, buildItems, rowErrors } from "./itemRows";
@@ -34,7 +28,7 @@ import {
     todayLocal,
     validateQuickExpense,
 } from "./quickExpense";
-import { byName, joinNames } from "./lists";
+import { choices, joinNames, nameOf } from "./lists";
 import { SaveActions, SaveFailureAlert, useWorkspaceSave } from "./workspaceSave";
 import { dateOnly, itemFieldOf, moneyText, rowsFromItems } from "./drafts";
 import { isBlank } from "./itemRows";
@@ -56,9 +50,6 @@ export const QuickExpenseForm: FC<{ draft?: TransactionJson }> = ({ draft }) => 
         products: productsQuery,
         brands: brandsQuery,
     } = useWorkspaceReferences();
-    const { data: accountsData = [] } = accountsQuery;
-    const { data: storesData = [] } = storesQuery;
-    const { data: personsData = [] } = personsQuery;
     // A list that failed to load must say so; an empty picker alone looks like "no accounts".
     const failedLists = [
         { label: "accounts", query: accountsQuery },
@@ -69,25 +60,39 @@ export const QuickExpenseForm: FC<{ draft?: TransactionJson }> = ({ draft }) => 
         { label: "brands", query: brandsQuery },
     ].filter((list) => list.query.isError);
     const accountsFailed = accountsQuery.isError;
-    const accounts = useMemo(() => byName<AccountJson>(accountsData), [accountsData]);
-    const stores = useMemo(() => byName<StoreJson>(storesData), [storesData]);
-    const persons = useMemo(() => byName<PersonJson>(personsData), [personsData]);
-    // The active ones, and those the draft was saved with: its items keep them (R1-28).
-    const [savedCategoryIds] = useState(
-        () => new Set((draft?.items ?? []).map((item) => item.categoryId)),
-    );
+    // Items get the active ones, and keep those the draft was saved with (R1-28, R1-31).
+    const [saved] = useState(() => {
+        const ids = (key: "categoryId" | "variantId" | "brandId") =>
+            new Set(
+                (draft?.items ?? [])
+                    .map((item) => item[key])
+                    .filter((id): id is number => id !== null),
+            );
+        return {
+            categories: ids("categoryId"),
+            variants: ids("variantId"),
+            brands: ids("brandId"),
+        };
+    });
     const categories = useMemo(
-        () => (categoriesQuery.data ?? []).filter((c) => c.active || savedCategoryIds.has(c.id)),
-        [categoriesQuery.data, savedCategoryIds],
+        () => (categoriesQuery.data ?? []).filter((c) => c.active || saved.categories.has(c.id)),
+        [categoriesQuery.data, saved],
     );
-    const brands = useMemo(() => byName<BrandJson>(brandsQuery.data ?? []), [brandsQuery.data]);
+    const brands = useMemo(
+        () =>
+            (brandsQuery.data ?? [])
+                .filter((b) => b.active || saved.brands.has(b.id))
+                .sort((a, b) => a.name.localeCompare(b.name)),
+        [brandsQuery.data, saved],
+    );
     const variants = useMemo<VariantOption[]>(
         () =>
-            byName(productsQuery.data ?? []).flatMap((product) =>
-                product.variants
-                    .filter((variant) => variant.active)
-                    .map((variant) => ({
+            [...(productsQuery.data ?? [])]
+                .sort((a, b) => a.name.localeCompare(b.name))
+                .flatMap((product) =>
+                    product.variants.map((variant) => ({
                         id: variant.id,
+                        active: product.active && variant.active,
                         categoryId: product.categoryId,
                         label: [
                             product.name,
@@ -95,29 +100,11 @@ export const QuickExpenseForm: FC<{ draft?: TransactionJson }> = ({ draft }) => 
                             ` (${variant.unitSize} ${variant.unitType})`,
                         ].join(""),
                     })),
-            ),
-        [productsQuery.data],
+                )
+                .filter((variant) => variant.active || saved.variants.has(variant.id)),
+        [productsQuery.data, saved],
     );
 
-    // Recently used accounts and stores go first in their pickers (R1-14). If the transaction
-    // list can't load, the pickers simply stay alphabetical.
-    const { data: transactions } = useTransactions();
-    const rankedAccounts = useMemo(
-        () =>
-            rankByRecent(
-                accounts,
-                recentIds(transactions ?? [], (t) => t.payAccountId),
-            ),
-        [accounts, transactions],
-    );
-    const rankedStores = useMemo(
-        () =>
-            rankByRecent(
-                stores,
-                recentIds(transactions ?? [], (t) => t.storeId),
-            ),
-        [stores, transactions],
-    );
     const { save, savingMode, failure, edited } = useWorkspaceSave(draft?.id ?? null);
 
     // A stored draft opens as it was saved. A new expense starts from the pay account and
@@ -145,6 +132,37 @@ export const QuickExpenseForm: FC<{ draft?: TransactionJson }> = ({ draft }) => 
             notes: "",
         };
     });
+    // What the draft was saved with counts until the user changes it, also when it was
+    // deactivated since (R1-31): losing it silently would be worse than keeping it.
+    const kept = (key: "payAccountId" | "storeId" | "personId") =>
+        draft && input[key] === draft[key] ? input[key] : null;
+    const keptAccountId = kept("payAccountId");
+    const keptStoreId = kept("storeId");
+    const keptPersonId = kept("personId");
+    const persons = useMemo(
+        () => choices(personsQuery.data, keptPersonId),
+        [personsQuery.data, keptPersonId],
+    );
+
+    // Recently used accounts and stores go first in their pickers (R1-14). If the transaction
+    // list can't load, the pickers simply stay alphabetical.
+    const { data: transactions } = useTransactions();
+    const rankedAccounts = useMemo(
+        () =>
+            rankByRecent(
+                choices(accountsQuery.data, keptAccountId),
+                recentIds(transactions ?? [], (t) => t.payAccountId),
+            ),
+        [accountsQuery.data, keptAccountId, transactions],
+    );
+    const rankedStores = useMemo(
+        () =>
+            rankByRecent(
+                choices(storesQuery.data, keptStoreId),
+                recentIds(transactions ?? [], (t) => t.storeId),
+            ),
+        [storesQuery.data, keptStoreId, transactions],
+    );
     const [showErrors, setShowErrors] = useState(false);
     // A draft with details shows them, so what was saved is in view.
     const [detailsOpen, setDetailsOpen] = useState(() =>
@@ -172,18 +190,20 @@ export const QuickExpenseForm: FC<{ draft?: TransactionJson }> = ({ draft }) => 
     const personRef = useRef<HTMLInputElement>(null);
     const fieldOrder: QuickExpenseField[] = ["date", "payAccountId", "total", "tax"];
 
-    // The pickers only show an id that matches a loaded, active entry. A remembered id
-    // counts only once its list has loaded and confirmed it (R1-14): until then, or if it was
+    // A new expense's pickers only show an id that matches a loaded, active entry. A remembered
+    // id counts only once its list has loaded and confirmed it (R1-14): until then, or if it was
     // deactivated, deleted or its list failed, it is treated as unset, so validation, the
-    // request and what gets remembered all match what the form shows.
-    const selectedAccount = accounts.find((a) => a.id === input.payAccountId) ?? null;
-    const selectedStore = stores.find((s) => s.id === input.storeId) ?? null;
+    // request and what gets remembered all match what the form shows. What a draft keeps
+    // counts before its list has loaded too, and a store or person always: they are optional,
+    // so nothing would say they went missing.
+    const selectedAccount = rankedAccounts.options.find((a) => a.id === input.payAccountId) ?? null;
+    const selectedStore = rankedStores.options.find((s) => s.id === input.storeId) ?? null;
     const selectedPerson = persons.find((p) => p.id === input.personId) ?? null;
     const shownInput: QuickExpenseInput = {
         ...input,
-        payAccountId: selectedAccount?.id ?? null,
-        storeId: selectedStore?.id ?? null,
-        personId: selectedPerson?.id ?? null,
+        payAccountId: selectedAccount?.id ?? (accountsQuery.data ? null : keptAccountId),
+        storeId: selectedStore?.id ?? keptStoreId,
+        personId: selectedPerson?.id ?? keptPersonId,
     };
 
     const errors: QuickExpenseErrors = validateQuickExpense(shownInput);
@@ -203,16 +223,16 @@ export const QuickExpenseForm: FC<{ draft?: TransactionJson }> = ({ draft }) => 
         (showErrors ? errors[field] : undefined) ?? serverError(field);
     const { subtotalCents } = amountsOf(shownInput);
 
-    // Item rows by the same rule: a picked id counts only while its list still offers it. A
-    // category the draft was saved with always counts, also when it is inactive or the list
-    // hasn't loaded: one that is in use can't be deleted.
+    // Item rows by the same rule: a picked id counts only while its list still offers it. What
+    // the draft was saved with always counts, also when it is inactive or its list hasn't
+    // loaded: anything in use can't be deleted.
     const itemRefs = {
-        categoryIds: new Set([
-            ...categories.map((c) => c.id),
-            ...Array.from(savedCategoryIds).filter((id): id is number => id !== null),
+        categoryIds: new Set([...categories.map((c) => c.id), ...Array.from(saved.categories)]),
+        brandIds: new Set([...brands.map((b) => b.id), ...Array.from(saved.brands)]),
+        variantLabels: new Map([
+            ...Array.from(saved.variants).map((id): [number, string] => [id, ""]),
+            ...variants.map((v): [number, string] => [v.id, v.label]),
         ]),
-        brandIds: new Set(brands.map((b) => b.id)),
-        variantLabels: new Map(variants.map((v) => [v.id, v.label])),
     };
     const shownRows = rows.map((row) => ({
         ...row,
@@ -287,11 +307,11 @@ export const QuickExpenseForm: FC<{ draft?: TransactionJson }> = ({ draft }) => 
             );
             return;
         }
-        const saved = await save(mode, {
+        const done = await save(mode, {
             ...buildQuickExpense(shownInput),
             items: buildItems(shownRows, itemRefs),
         });
-        if (saved) {
+        if (done) {
             remember({ payAccountId: shownInput.payAccountId, personId: shownInput.personId });
         }
     };
@@ -370,7 +390,7 @@ export const QuickExpenseForm: FC<{ draft?: TransactionJson }> = ({ draft }) => 
                         }
                         value={selectedAccount}
                         onChange={(_e, account) => set("payAccountId", account?.id ?? null)}
-                        getOptionLabel={(account) => account.name}
+                        getOptionLabel={nameOf}
                         isOptionEqualToValue={(a, b) => a.id === b.id}
                         autoHighlight
                         renderInput={(params) => (
@@ -423,7 +443,7 @@ export const QuickExpenseForm: FC<{ draft?: TransactionJson }> = ({ draft }) => 
                                     }
                                     value={selectedStore}
                                     onChange={(_e, store) => set("storeId", store?.id ?? null)}
-                                    getOptionLabel={(store) => store.name}
+                                    getOptionLabel={nameOf}
                                     isOptionEqualToValue={(a, b) => a.id === b.id}
                                     autoHighlight
                                     renderInput={(params) => (
@@ -442,7 +462,7 @@ export const QuickExpenseForm: FC<{ draft?: TransactionJson }> = ({ draft }) => 
                                     options={persons}
                                     value={selectedPerson}
                                     onChange={(_e, person) => set("personId", person?.id ?? null)}
-                                    getOptionLabel={(person) => person.name}
+                                    getOptionLabel={nameOf}
                                     isOptionEqualToValue={(a, b) => a.id === b.id}
                                     autoHighlight
                                     renderInput={(params) => (
