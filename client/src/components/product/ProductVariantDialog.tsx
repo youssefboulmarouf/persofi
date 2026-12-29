@@ -38,7 +38,7 @@ export const ProductVariantDialog: FC<ProductVariantDialogProps> = ({
     closeDialog,
 }) => {
     const [productId, setProductId] = useState<number | null>(null);
-    const [unitSize, setUnitSize] = useState<number>(0);
+    const [unitSize, setUnitSize] = useState<string>("");
     const [unitType, setUnitType] = useState<UintTypeEnum | null>(null);
     const [description, setDescription] = useState<string>("");
     const [isActive, setIsActive] = useState<boolean>(true);
@@ -59,7 +59,7 @@ export const ProductVariantDialog: FC<ProductVariantDialogProps> = ({
 
     useEffect(() => {
         setProductId(selectedVariant.productId ?? null);
-        setUnitSize(selectedVariant.unitSize ?? 0);
+        setUnitSize(String(selectedVariant.unitSize ?? 0));
         setUnitType(selectedVariant.unitType ?? UintTypeEnum.KG);
         setDescription(selectedVariant.description ?? "");
         setIsActive(selectedVariant.active ?? true);
@@ -79,9 +79,12 @@ export const ProductVariantDialog: FC<ProductVariantDialogProps> = ({
                     await deactivateVariant(selectedVariant.id);
                 }
             } else {
+                // Stays text: the server checks the exact digits typed.
+                const size = unitSize.trim().replace(",", ".");
                 const missing = [
                     !productId && "a product",
-                    !(unitSize > 0) && "a size above zero",
+                    !(/^\d+(\.\d+)?$/.test(size) && /[1-9]/.test(size)) &&
+                        "a size above zero (like 1.5)",
                     !unitType && "a unit",
                     description.trim() === "" && "a description",
                 ].filter(Boolean);
@@ -92,7 +95,7 @@ export const ProductVariantDialog: FC<ProductVariantDialogProps> = ({
                 setIsLoading(true);
                 const values = {
                     productId,
-                    unitSize,
+                    unitSize: size,
                     unitType,
                     description: description.trim(),
                     active: isActive,
@@ -139,11 +142,17 @@ export const ProductVariantDialog: FC<ProductVariantDialogProps> = ({
 
                         <FormLabel>Unit Size</FormLabel>
                         <TextField
-                            type="number"
                             fullWidth
                             value={unitSize}
-                            onChange={(e) => setUnitSize(parseFloat(e.target.value))}
+                            onChange={(e) => setUnitSize(e.target.value)}
                             placeholder={"e.g., 1.5"}
+                            slotProps={{
+                                htmlInput: {
+                                    inputMode: "decimal",
+                                    autoComplete: "off",
+                                    "aria-label": "Unit Size",
+                                },
+                            }}
                         />
 
                         <FormLabel>Unit Type</FormLabel>
@@ -151,7 +160,9 @@ export const ProductVariantDialog: FC<ProductVariantDialogProps> = ({
                             fullWidth
                             options={[
                                 UintTypeEnum.KG,
+                                UintTypeEnum.G,
                                 UintTypeEnum.L,
+                                UintTypeEnum.ML,
                                 UintTypeEnum.PACK,
                                 UintTypeEnum.PIECE,
                             ]}

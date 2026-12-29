@@ -164,7 +164,7 @@ it("says what a variant is missing instead of ignoring the button", async () => 
     );
     submit(ModalTypeEnum.ADD);
     expect(await screen.findByRole("alert")).toHaveTextContent(
-        "Enter a size above zero, a description.",
+        "Enter a size above zero (like 1.5), a description.",
     );
     expect(calls).toEqual([]);
 });
@@ -199,4 +199,65 @@ it("says that a product needs a category", async () => {
     submit(ModalTypeEnum.ADD);
     expect(await screen.findByRole("alert")).toHaveTextContent("choose its category");
     expect(calls).toEqual([]);
+});
+
+const sizeField = () => screen.getByRole("textbox", { name: "Unit Size" });
+const typeSize = (value: string) => fireEvent.change(sizeField(), { target: { value } });
+
+it.each(["g", "mL"])("offers %s as a unit and saves the size as typed (R1-26)", async (unit) => {
+    const close = open(dialogs.variant, ModalTypeEnum.UPDATE);
+    typeSize("355");
+    fireEvent.mouseDown(screen.getByDisplayValue("Kg"));
+    fireEvent.click(await screen.findByRole("option", { name: unit }));
+    submit(ModalTypeEnum.UPDATE);
+    await waitFor(() => expect(close).toHaveBeenCalled());
+    expect(calls).toEqual([
+        ["PUT", "/variants/9", { ...variant, unitSize: "355", unitType: unit }],
+    ]);
+});
+
+// Adding and editing follow the same size rules (R1-26 review F3).
+describe.each([
+    [ModalTypeEnum.ADD, "POST", "/variants", 0],
+    [ModalTypeEnum.UPDATE, "PUT", "/variants/9", 9],
+])("the size in the %s variant dialog", (type, method, path, id) => {
+    it.each([
+        ["355", "355"],
+        ["0.01", "0.01"],
+        ["1.89", "1.89"],
+        [" 1,5 ", "1.5"],
+        // More digits than a number holds: the server must see them to refuse them.
+        ["1.00000000000000001", "1.00000000000000001"],
+        ["99999999.990000001", "99999999.990000001"],
+    ])("sends %p with every digit typed", async (typed, sent) => {
+        const close = open(dialogs.variant, type);
+        typeSize(typed);
+        submit(type);
+        await waitFor(() => expect(close).toHaveBeenCalled());
+        expect(calls).toEqual([[method, path, { ...variant, id, unitSize: sent }]]);
+    });
+
+    it.each(["", "0", "0.00", "-1", "abc", "1e2", "0x10", "1.2.3"])(
+        "refuses %p, says why and keeps it",
+        async (typed) => {
+            const close = open(dialogs.variant, type);
+            typeSize(typed);
+            submit(type);
+            expect(await screen.findByRole("alert")).toHaveTextContent("Enter a size above zero");
+            expect(sizeField()).toHaveValue(typed);
+            expect(close).not.toHaveBeenCalled();
+            expect(calls).toEqual([]);
+        },
+    );
+
+    it("shows why the server refuses a size, and keeps it as typed", async () => {
+        const message = "The size can have at most two decimals.";
+        answer = () => json({ code: "VALIDATION_ERROR", field: "unitSize", message }, 400);
+        const close = open(dialogs.variant, type);
+        typeSize("1.00000000000000001");
+        submit(type);
+        expect(await screen.findByRole("alert")).toHaveTextContent(message);
+        expect(close).not.toHaveBeenCalled();
+        expect(sizeField()).toHaveValue("1.00000000000000001");
+    });
 });

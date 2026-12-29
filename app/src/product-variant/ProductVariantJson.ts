@@ -1,4 +1,4 @@
-import { UnitTypeEnum, unitTypeFromString } from "./UnitType";
+import { parseUnitSize, UnitTypeEnum, unitTypeFromString } from "./UnitType";
 
 export class ProductVariantJson {
     private readonly id: number;
@@ -46,6 +46,11 @@ export class ProductVariantJson {
 
     public getProductId(): number {
         return this.productId;
+    }
+
+    /** From a request, whose size is checked before anything converts it. */
+    public static fromRequest(body: any): ProductVariantJson {
+        return ProductVariantJson.from({ ...body, unitSize: parseUnitSize(body?.unitSize) });
     }
 
     public static from(body: any): ProductVariantJson {

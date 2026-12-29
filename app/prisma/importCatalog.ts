@@ -17,17 +17,24 @@ import {
     RENAME_CATEGORIES,
     RENAME_PRODUCTS,
 } from "./catalog";
+import { parseUnitSize, unitTypeFromString } from "../src/product-variant/UnitType";
 
 type Db = Prisma.TransactionClient;
 
-const UNITS = ["L", "Kg", "Piece", "Pack"];
-
 export function parseVariant(text: string) {
-    const match = /^(\d+(?:\.\d{1,2})?) (\S+) (.+)$/.exec(text);
-    if (!match || !UNITS.includes(match[2]) || Number(match[1]) <= 0) {
-        throw new Error(`Invalid variant in the catalog: "${text}"`);
+    const match = /^(\S+) (\S+) (.+)$/.exec(text);
+    try {
+        if (!match) throw new Error('Write it as "<size> <unit> <description>".');
+        return {
+            unitSize: parseUnitSize(match[1]),
+            unitType: unitTypeFromString(match[2]),
+            description: match[3],
+        };
+    } catch (error) {
+        const reason = error as Error;
+        reason.message = `Invalid variant in the catalog: "${text}". ${reason.message}`;
+        throw reason;
     }
-    return { unitSize: new Prisma.Decimal(match[1]), unitType: match[2], description: match[3] };
 }
 
 /** Like the database's collation: "Cafés" and "cafes" are the same name. */

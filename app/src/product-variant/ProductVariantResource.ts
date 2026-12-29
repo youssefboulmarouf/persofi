@@ -23,7 +23,9 @@ router.get(
 router.post(
     "/",
     handleAsync(async (req: Request, res: Response) => {
-        res.status(201).json(await productVariantService.create(ProductVariantJson.from(req.body)));
+        res.status(201).json(
+            await productVariantService.create(ProductVariantJson.fromRequest(req.body)),
+        );
     }),
 );
 
@@ -33,7 +35,7 @@ router.put(
         res.status(200).json(
             await productVariantService.update(
                 Number(req.params.id),
-                ProductVariantJson.from(req.body),
+                ProductVariantJson.fromRequest(req.body),
             ),
         );
     }),

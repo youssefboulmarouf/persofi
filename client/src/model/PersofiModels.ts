@@ -28,7 +28,9 @@ export enum TransactionTypeEnum {
 
 export enum UintTypeEnum {
     L = "L",
+    ML = "mL",
     KG = "Kg",
+    G = "g",
     PIECE = "Piece",
     PACK = "Pack",
 }
@@ -92,6 +94,9 @@ export type ProductVariantJson = {
     description: string;
     active: boolean;
 };
+
+/** A variant to save. Its size is the text typed: a number could drop digits before the check. */
+export type ProductVariantInput = Omit<ProductVariantJson, "unitSize"> & { unitSize: string };
 
 export type TransactionJson = {
     id: number;

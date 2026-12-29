@@ -1,9 +1,9 @@
 // The product catalog that importCatalog.ts adds. Edit this file to change what is imported.
 //
 // CATALOG is parent category > subcategory > product > variants. A variant is written as
-// "<size> <unit> <description>", with the units the app knows: L, Kg, Piece, Pack. Sizes have at
-// most two decimals, like the column; anything finer (355 mL, 454 g) is a Pack or a Piece with
-// the size in its description. A subcategory without products is only a category.
+// "<size> <unit> <description>", with the units the app knows: L, mL, Kg, g, Piece, Pack. Sizes
+// have at most two decimals, like the column: write "355 mL", not "0.355 L". A subcategory
+// without products is only a category.
 //
 // Product names are in the French of France, with the Canadian name in parentheses where it
 // differs. "oe" stands for "œ": the pickers don't match one to the other.

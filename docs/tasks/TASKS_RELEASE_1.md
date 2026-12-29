@@ -953,13 +953,18 @@ Changed on the way: deleting a product no item uses now deletes it with its vari
 
 Not covered: brands, stores and people have the same problem; see R1-29.
 
-### [ ] R1-26 — Exact Sizes (S)
+### [x] R1-26 — Exact Sizes (S)
 
-Sizes are L, Kg, Piece or Pack with two decimals, so a 355 mL can (0.355 L) is stored as 0.36 L.
+Done 2026-12-28. Before, sizes were L, Kg, Piece or Pack, rounded to two decimals, so a 355 mL can (0.355 L) was stored as 0.36 L.
 
-- [ ] g and mL can be used, in the server's and the client's list of units.
-- [ ] A size with more than two decimals, or not above zero, is refused with the field named, not rounded.
-- [ ] Existing variants don't change.
+- [x] g and mL can be used, in the server's and the client's list of units, and in the catalog import. Tests: "stores … exactly, added or edited…" (`variantSizes.integration.test.ts`), "offers … as a unit and saves the size as typed" (`CatalogDialogs.test.tsx`), "lets the catalog import use the same units".
+- [x] A size with more than two decimals, or not above zero, is refused with the field named, not rounded. Also one too large to store, and an unknown unit (was a 500). Tests: "refuses … and writes nothing", "shows why the server refuses a size, and keeps it as typed".
+- [x] The size is checked as submitted, before anything converts it (review F1): true, lists, objects and texts like "0x10" are refused, and a long text can't lose its last digits. Tests: "refuses true…" to "refuses a text just above the limit…", on create and update. A JSON number with more digits than a number can hold is already shortened when the request is read; the app never sends one.
+- [x] The variant dialog sends the size as the text typed, so no digit is lost before the server's check (review F3). What isn't a number above zero is refused in the dialog; either way the reason shows and the typed size stays. A comma works as the decimal mark, like in the amount fields. Tests, for adding and editing: "sends … with every digit typed", "refuses …, says why and keeps it", "shows why the server refuses a size, and keeps it as typed".
+- [x] The catalog import uses the same check, including the largest size (review F2). Test: "refuses in the catalog import what the server refuses".
+- [x] Existing variants don't change: no migration, nothing is converted. Tests: "… leaves the others alone", "keeps a size stored earlier when only its description changes".
+
+Not covered: 0.5 Kg and 500 g count as different sizes, so a product can have both.
 
 ### [ ] R1-27 — No Duplicate Names or Category Loops (S)
 

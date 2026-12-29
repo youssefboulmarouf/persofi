@@ -24,7 +24,7 @@ The detailed tasks and acceptance criteria are in [EXECUTION_PLAN.md](EXECUTION_
 | R1A - Financial guardrails | Complete (gate signed off 2026-12-04) | Deterministic, atomic, retry-safe transaction processing |
 | R1B - Manual entry rescue | Complete (gate signed off 2026-12-08; simple expense 12 s median) | Quick expense entry, optional inline items, Save Draft, Save & Process |
 | R1C - Recurring payments (post-sign-off addition) | Complete (2026-12-26) | Process all drafts in date order; monthly memberships come due and are added as drafts |
-| R1D - Product catalog (post-sign-off addition) | In progress; catalog imported, R1-26 to R1-29 open | A complete catalog that can be used on items, exact sizes, no duplicates, no silent loss |
+| R1D - Product catalog (post-sign-off addition) | In progress; catalog imported, R1-27 to R1-29 open | A complete catalog that can be used on items, exact sizes, no duplicates, no silent loss |
 | R2A - Receipt foundation | Next | Hosted extraction into strict, editable drafts |
 | R2B - Receipt trust and learning | Planned | Reconciliation, duplicate detection, aliases, atomic confirmation |
 | R3 - Measured optimization | Planned | Pagination, latest balances, and cache work justified by measurements |

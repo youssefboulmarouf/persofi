@@ -1,4 +1,4 @@
-import { ProductJson, ProductVariantJson } from "../model/PersofiModels";
+import { ProductJson, ProductVariantInput, ProductVariantJson } from "../model/PersofiModels";
 import { apiFailure } from "./apiFailure";
 
 export const fetchProducts = async (): Promise<ProductJson[]> => {
@@ -62,7 +62,7 @@ export const fetchVariants = async (): Promise<ProductVariantJson[]> => {
 };
 
 export const createProductVariant = async (
-    variant: ProductVariantJson,
+    variant: ProductVariantInput,
 ): Promise<ProductVariantJson> => {
     const res = await fetch(`${process.env.REACT_APP_API_BASE_URL}/api/variants`, {
         method: "POST",
@@ -76,7 +76,7 @@ export const createProductVariant = async (
 };
 
 export const updateProductVariant = async (
-    variant: ProductVariantJson,
+    variant: ProductVariantInput,
 ): Promise<ProductVariantJson> => {
     const res = await fetch(`${process.env.REACT_APP_API_BASE_URL}/api/variants/${variant.id}`, {
         method: "PUT",
