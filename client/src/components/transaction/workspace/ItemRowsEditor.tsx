@@ -26,6 +26,7 @@ import AddIcon from "@mui/icons-material/Add";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import { BrandJson, CategoryJson } from "../../../model/PersofiModels";
+import { CategoryPicker } from "../../common/CategoryPicker";
 import { formatCents } from "./quickExpense";
 import {
     ItemAllocation,
@@ -125,9 +126,16 @@ export const ItemRows: FC<ItemRowsProps> = ({
         setCleared(null);
     };
 
+    /** The category's id, or null when it is inactive or unknown. */
+    const activeId = (id: number | null) =>
+        categories.some((c) => c.id === id && c.active) ? id : null;
+
     const add = (afterKey?: string, copyOf?: ItemRow) => {
         const key = newKey();
-        const row = copyOf ? { ...copyOf, key } : emptyRow(key);
+        const row = copyOf
+            ? // A copy is a new item, and those can't get an inactive category.
+              { ...copyOf, key, categoryId: activeId(copyOf.categoryId) }
+            : emptyRow(key);
         setRows((previous) => {
             const at = afterKey ? previous.findIndex((r) => r.key === afterKey) + 1 : 0;
             return afterKey
@@ -187,7 +195,6 @@ export const ItemRows: FC<ItemRowsProps> = ({
             <Stack spacing={1.5}>
                 {rows.map((row, index) => {
                     const n = index + 1;
-                    const category = categories.find((c) => c.id === row.categoryId) ?? null;
                     const variant = variants.find((v) => v.id === row.variantId) ?? null;
                     const brand = brands.find((b) => b.id === row.brandId) ?? null;
                     const mismatch = !errors.get(row.key)?.lineTotal && hasLineMismatch(row);
@@ -284,18 +291,12 @@ export const ItemRows: FC<ItemRowsProps> = ({
                                     {money("lineTotal", "Line total")}
                                 </Grid>
                                 <Grid size={{ xs: 12, md: 4 }}>
-                                    <Autocomplete
-                                        options={categories}
-                                        value={category}
-                                        onChange={(_e, c) =>
-                                            update(row.key, (r) => ({
-                                                ...r,
-                                                categoryId: c?.id ?? null,
-                                            }))
+                                    <CategoryPicker
+                                        categories={categories}
+                                        value={row.categoryId}
+                                        onChange={(categoryId) =>
+                                            update(row.key, (r) => ({ ...r, categoryId }))
                                         }
-                                        getOptionLabel={(c) => c.name}
-                                        isOptionEqualToValue={(a, b) => a.id === b.id}
-                                        autoHighlight
                                         size="small"
                                         renderInput={(params) => (
                                             <TextField
@@ -320,11 +321,7 @@ export const ItemRows: FC<ItemRowsProps> = ({
                                                 variantId: v?.id ?? null,
                                                 // The product's category, unless the row has one.
                                                 categoryId:
-                                                    r.categoryId ??
-                                                    (v &&
-                                                    categories.some((c) => c.id === v.categoryId)
-                                                        ? v.categoryId
-                                                        : null),
+                                                    r.categoryId ?? activeId(v?.categoryId ?? null),
                                             }))
                                         }
                                         getOptionLabel={(v) => v.label}

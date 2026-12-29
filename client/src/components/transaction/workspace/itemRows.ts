@@ -181,7 +181,10 @@ export function allocationOf(subtotalCents: number | null, rows: ItemRow[]): Ite
     return { targetCents: subtotalCents, allocatedCents, unallocatedCents, status };
 }
 
-/** Ids the form can confirm against its loaded, active lists; anything else is sent as null. */
+/**
+ * Ids the form can confirm against its loaded, active lists, and the categories the draft was
+ * saved with; anything else is sent as null.
+ */
 export interface ItemReferences {
     categoryIds: Set<number>;
     brandIds: Set<number>;

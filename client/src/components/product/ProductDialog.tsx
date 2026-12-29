@@ -1,9 +1,8 @@
-import { FC, useEffect, useMemo, useState } from "react";
+import { FC, useEffect, useState } from "react";
 import { ModalTypeEnum, ProductJson } from "../../model/PersofiModels";
 import { getActionButton } from "../common/Utilities";
 import {
     Alert,
-    Autocomplete,
     Dialog,
     DialogActions,
     DialogContent,
@@ -12,6 +11,7 @@ import {
     Switch,
     TextField,
 } from "@mui/material";
+import { CategoryPicker } from "../common/CategoryPicker";
 import LoadingComponent from "../common/LoadingComponent";
 import FormLabel from "../common/FormLabel";
 import Button from "@mui/material/Button";
@@ -48,12 +48,7 @@ export const ProductDialog: FC<ProductDialogProps> = ({
     const { mutateAsync: deleteProduct } = useDeleteProduct();
     const { mutateAsync: deactivateProduct } = useDeactivateProduct();
 
-    const { data: categoriesData } = useCategories();
-    const categories = categoriesData || [];
-
-    const categoryOptions = useMemo(() => {
-        return categories.filter((c) => c.active).map((c) => ({ label: c.name, value: c.id }));
-    }, [categories]);
+    const { data: categories = [] } = useCategories();
 
     useEffect(() => {
         setProductName(selectedProduct.name ?? "");
@@ -142,11 +137,10 @@ export const ProductDialog: FC<ProductDialogProps> = ({
                         />
 
                         <FormLabel>Category</FormLabel>
-                        <Autocomplete
-                            options={categoryOptions}
-                            getOptionLabel={(opt) => opt.label}
-                            value={categoryOptions.find((o) => o.value === categoryId) ?? null}
-                            onChange={(e, nv) => setCategoryId(nv?.value ?? 0)}
+                        <CategoryPicker
+                            categories={categories}
+                            value={categoryId}
+                            onChange={(id) => setCategoryId(id ?? 0)}
                             renderInput={(params) => <TextField {...params} fullWidth />}
                         />
 

@@ -978,13 +978,16 @@ Done 2026-12-29. The rules are in `app/src/utilities/catalogNames.ts`, shared wi
 
 Not covered: restoring a backup keeps the names it has, duplicates included; they are reported at the next start. "œ" and "oe" count as different.
 
-### [ ] R1-28 — Clear Category Picker (S)
+### [x] R1-28 — Clear Category Picker (S)
 
-The picker lists parents and subcategories together, alphabetically. Using both Groceries and Dairy splits the spending, and the dashboard counts them separately.
+Done 2026-12-29. `CategoryPicker` is shared by transaction items, products and recurring payments. Tests are in `CategoryPicker.test.tsx` and run in each of the three forms. Before, the picker listed parents and subcategories together, alphabetically. Using both Groceries and Dairy splits the spending, and the dashboard counts them separately.
 
-- [ ] The picker groups subcategories under their parent. A parent can still be chosen, shown as "general".
-- [ ] Items already saved with a parent keep it.
-- [ ] Adding up by parent on the dashboard stays in F1 (reporting).
+- [x] The picker groups subcategories under their parent. A parent can still be chosen, shown as "general" ("Groceries (general)") and first in its group. Tests: "groups the active categories, each parent first as general", "can choose a parent".
+- [x] Items already saved with a parent keep it, also when it was deactivated since (review F1): it shows as "(inactive)" until the user clears or replaces it, and can't be chosen again or copied to another item. A draft saved before the category list has loaded keeps it too. Tests: "keeps a parent saved earlier", "keeps a … that was deactivated since, and says so", "can replace an inactive one, which isn't offered again", "clears the inactive category of … only when asked to", "keeps its category when the draft is saved before the list has loaded", "doesn't pass an inactive category on to a copy, but keeps its own".
+- [x] Parents with the same name, from before R1-27, are separate groups (review F2): groups go by id, and repeated names show it ("Transport (#11)"). Tests: "keeps two parents with the same name apart, and saves the right one", "tell apart categories with the same name, in any case".
+- [x] Adding up by parent on the dashboard stays in F1 (reporting): the dashboard is unchanged.
+
+Not covered: the category filter on the products page and the parent picker in the category dialog are still plain lists. A draft still loses an account, store, person, variant or brand that was deactivated since, when it is saved again.
 
 ### [ ] R1-29 — Deleting Brands, Stores and People Never Changes Past Transactions (S)
 

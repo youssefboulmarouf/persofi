@@ -15,7 +15,6 @@ import ExpandLessIcon from "@mui/icons-material/ExpandLess";
 import {
     AccountJson,
     BrandJson,
-    CategoryJson,
     PersonJson,
     StoreJson,
     TransactionJson,
@@ -73,9 +72,13 @@ export const QuickExpenseForm: FC<{ draft?: TransactionJson }> = ({ draft }) => 
     const accounts = useMemo(() => byName<AccountJson>(accountsData), [accountsData]);
     const stores = useMemo(() => byName<StoreJson>(storesData), [storesData]);
     const persons = useMemo(() => byName<PersonJson>(personsData), [personsData]);
+    // The active ones, and those the draft was saved with: its items keep them (R1-28).
+    const [savedCategoryIds] = useState(
+        () => new Set((draft?.items ?? []).map((item) => item.categoryId)),
+    );
     const categories = useMemo(
-        () => byName<CategoryJson>(categoriesQuery.data ?? []),
-        [categoriesQuery.data],
+        () => (categoriesQuery.data ?? []).filter((c) => c.active || savedCategoryIds.has(c.id)),
+        [categoriesQuery.data, savedCategoryIds],
     );
     const brands = useMemo(() => byName<BrandJson>(brandsQuery.data ?? []), [brandsQuery.data]);
     const variants = useMemo<VariantOption[]>(
@@ -200,9 +203,14 @@ export const QuickExpenseForm: FC<{ draft?: TransactionJson }> = ({ draft }) => 
         (showErrors ? errors[field] : undefined) ?? serverError(field);
     const { subtotalCents } = amountsOf(shownInput);
 
-    // Item rows by the same rule: a picked id counts only while its list still offers it.
+    // Item rows by the same rule: a picked id counts only while its list still offers it. A
+    // category the draft was saved with always counts, also when it is inactive or the list
+    // hasn't loaded: one that is in use can't be deleted.
     const itemRefs = {
-        categoryIds: new Set(categories.map((c) => c.id)),
+        categoryIds: new Set([
+            ...categories.map((c) => c.id),
+            ...Array.from(savedCategoryIds).filter((id): id is number => id !== null),
+        ]),
         brandIds: new Set(brands.map((b) => b.id)),
         variantLabels: new Map(variants.map((v) => [v.id, v.label])),
     };

@@ -18,6 +18,7 @@ import { useCategories } from "../../hooks/useCategories";
 import { usePersons } from "../../hooks/usePersons";
 import { useStores } from "../../hooks/useStores";
 import { useSaveRecurringPayment } from "../../hooks/useRecurringPayments";
+import { CategoryPicker } from "../common/CategoryPicker";
 import { byName, joinNames } from "../transaction/workspace/lists";
 import { parseMoney, todayLocal } from "../transaction/workspace/quickExpense";
 
@@ -269,13 +270,19 @@ export const RecurringPaymentDialog: FC<RecurringPaymentDialogProps> = ({ paymen
                             {picker("personId", "Person", persons.data, personId, setPersonId)}
                         </Grid>
                         <Grid size={12}>
-                            {picker(
-                                "categoryId",
-                                "Category",
-                                categories.data,
-                                categoryId,
-                                setCategoryId,
-                            )}
+                            <CategoryPicker
+                                categories={categories.data ?? []}
+                                value={categoryId}
+                                onChange={setCategoryId}
+                                renderInput={(params) => (
+                                    <TextField
+                                        {...params}
+                                        label="Category"
+                                        error={Boolean(shown("categoryId"))}
+                                        helperText={shown("categoryId")}
+                                    />
+                                )}
+                            />
                         </Grid>
                         <Grid size={12}>
                             <TextField
