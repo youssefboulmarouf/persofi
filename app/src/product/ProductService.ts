@@ -4,6 +4,7 @@ import NotFoundError from "../utilities/errors/NotFoundError";
 import BadRequestError from "../utilities/errors/BadRequestError";
 import ConflictError from "../utilities/errors/ConflictError";
 import { runPosting } from "../transaction/PostingLocks";
+import { activeOnCreate } from "../utilities/activeFlag";
 import { keyOf, lockCatalogNames, refuseTakenName, requireName } from "../utilities/catalogNames";
 
 export class ProductService extends BaseService {
@@ -30,6 +31,7 @@ export class ProductService extends BaseService {
 
     async create(product: ProductJson): Promise<ProductJson> {
         this.logger.log(`Create new product`, product);
+        const active = activeOnCreate(product.isActive());
 
         const name = requireName(product.getName());
 
@@ -39,7 +41,7 @@ export class ProductService extends BaseService {
             refuseTakenName(await tx.product.findMany(), name, "product");
             return ProductJson.from(
                 await tx.product.create({
-                    data: { name, categoryId: product.getCategoryId(), active: true },
+                    data: { name, categoryId: product.getCategoryId(), active },
                 }),
             );
         });

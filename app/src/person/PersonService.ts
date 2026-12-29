@@ -4,6 +4,7 @@ import NotFoundError from "../utilities/errors/NotFoundError";
 import BadRequestError from "../utilities/errors/BadRequestError";
 import ConflictError from "../utilities/errors/ConflictError";
 import { runPosting } from "../transaction/PostingLocks";
+import { activeOnCreate } from "../utilities/activeFlag";
 import { requireName } from "../utilities/catalogNames";
 
 export class PersonService extends BaseService {
@@ -30,13 +31,14 @@ export class PersonService extends BaseService {
 
     async create(person: PersonJson): Promise<PersonJson> {
         this.logger.log(`Create new person`, person);
+        const active = activeOnCreate(person.isActive());
         const name = requireName(person.getName());
 
         return PersonJson.from(
             await this.prisma.person.create({
                 data: {
                     name,
-                    active: true,
+                    active,
                 },
             }),
         );

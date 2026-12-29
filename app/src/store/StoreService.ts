@@ -4,6 +4,7 @@ import NotFoundError from "../utilities/errors/NotFoundError";
 import BadRequestError from "../utilities/errors/BadRequestError";
 import ConflictError from "../utilities/errors/ConflictError";
 import { runPosting } from "../transaction/PostingLocks";
+import { activeOnCreate } from "../utilities/activeFlag";
 import { refusingTakenName, requireName } from "../utilities/catalogNames";
 
 export class StoreService extends BaseService {
@@ -30,6 +31,7 @@ export class StoreService extends BaseService {
 
     async create(store: StoreJson): Promise<StoreJson> {
         this.logger.log(`Create new store`, store);
+        const active = activeOnCreate(store.isActive());
         const name = requireName(store.getName());
 
         return StoreJson.from(
@@ -40,7 +42,7 @@ export class StoreService extends BaseService {
                     data: {
                         name,
                         url: store.getUrl(),
-                        active: true,
+                        active,
                     },
                 }),
             ),

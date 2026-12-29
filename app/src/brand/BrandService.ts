@@ -4,6 +4,7 @@ import NotFoundError from "../utilities/errors/NotFoundError";
 import BadRequestError from "../utilities/errors/BadRequestError";
 import ConflictError from "../utilities/errors/ConflictError";
 import { runPosting } from "../transaction/PostingLocks";
+import { activeOnCreate } from "../utilities/activeFlag";
 import { refusingTakenName, requireName } from "../utilities/catalogNames";
 
 export class BrandService extends BaseService {
@@ -30,6 +31,7 @@ export class BrandService extends BaseService {
 
     async create(brand: BrandJson): Promise<BrandJson> {
         this.logger.log(`Create new brand`, brand);
+        const active = activeOnCreate(brand.isActive());
         const name = requireName(brand.getName());
 
         const data = await refusingTakenName(
@@ -39,7 +41,7 @@ export class BrandService extends BaseService {
                 data: {
                     name,
                     url: brand.getUrl(),
-                    active: true,
+                    active,
                 },
             }),
         );

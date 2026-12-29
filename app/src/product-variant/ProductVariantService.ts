@@ -4,6 +4,7 @@ import NotFoundError from "../utilities/errors/NotFoundError";
 import BadRequestError from "../utilities/errors/BadRequestError";
 import ConflictError from "../utilities/errors/ConflictError";
 import { runPosting } from "../transaction/PostingLocks";
+import { activeOnCreate } from "../utilities/activeFlag";
 
 export class ProductVariantService extends BaseService {
     constructor() {
@@ -39,13 +40,14 @@ export class ProductVariantService extends BaseService {
 
     async create(variant: ProductVariantJson): Promise<ProductVariantJson> {
         this.logger.log(`Create new product variant`, variant);
+        const active = activeOnCreate(variant.isActive());
         return ProductVariantJson.from(
             await this.refusingRepeats(
                 variant,
                 this.prisma.productVariant.create({
                     data: {
                         description: variant.getDescription(),
-                        active: true,
+                        active,
                         unitSize: variant.getUnitSize(),
                         unitType: variant.getUnitType(),
                         productId: variant.getProductId(),

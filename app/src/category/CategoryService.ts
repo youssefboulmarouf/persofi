@@ -5,6 +5,7 @@ import NotFoundError from "../utilities/errors/NotFoundError";
 import BadRequestError from "../utilities/errors/BadRequestError";
 import ConflictError from "../utilities/errors/ConflictError";
 import { runPosting } from "../transaction/PostingLocks";
+import { activeOnCreate } from "../utilities/activeFlag";
 import {
     isWithin,
     keyOf,
@@ -37,6 +38,7 @@ export class CategoryService extends BaseService {
 
     async create(category: CategoryJson): Promise<CategoryJson> {
         this.logger.log(`Create new category`, category);
+        const active = activeOnCreate(category.isActive());
 
         const name = requireName(category.getName());
         const parentCategoryId = category.getParentCategory();
@@ -46,7 +48,7 @@ export class CategoryService extends BaseService {
             await this.requireParent(tx, parentCategoryId);
             refuseTakenName(await tx.category.findMany(), name, "category");
             const saved = await tx.category.create({
-                data: { name, parentCategoryId, active: true },
+                data: { name, parentCategoryId, active },
             });
             if (!locked) {
                 // There was no category to lock, so another first one may have been added too.

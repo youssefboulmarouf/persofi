@@ -72,7 +72,7 @@ Release gate:
 
 ### R1D - Product Catalog
 
-Small fixes found when the product data was reviewed (2026-12-27). They don't block R2A, but must be done before R2B: receipt aliases point at variants and categories, so the catalog has to be usable and unambiguous by then. Tasks: R1-24 to R1-29 in [TASKS_RELEASE_1.md](tasks/TASKS_RELEASE_1.md).
+Small fixes found when the product data was reviewed (2026-12-27). They don't block R2A, but must be done before R2B: receipt aliases point at variants and categories, so the catalog has to be usable and unambiguous by then. Tasks: R1-24 to R1-30 in [TASKS_RELEASE_1.md](tasks/TASKS_RELEASE_1.md).
 
 - Import the missing categories, products and variants, and tidy up the starter data.
 - Keep a category, product or variant from being lost on past items when it is deleted.

@@ -1000,6 +1000,13 @@ Done 2026-12-29. The same loss R1-25 fixed for the catalog. The database clears 
 
 Changed on the way: a blank name is refused (400) and names are saved without outer spaces, as in R1-27. Two people may still have the same name.
 
+### [x] R1-30 — New Entries Respect the Active Switch (XS)
+
+Done 2026-12-29. Found in the R1-29 review. The Add dialogs for brands, stores, people, categories, products and variants send the Active switch, but the server always stored a new entry as active. Accounts already stored it as sent. Tests are in `createActive.integration.test.ts` and run for all six.
+
+- [x] The submitted value is stored; left out, the entry is active. Test: "with active … stores …".
+- [x] A value that isn't true or false is refused (400, field `active`) and nothing is written. Test: "refuses active … and writes nothing".
+
 ---
 
 ## Dependency Overview
@@ -1017,7 +1024,7 @@ Changed on the way: a blank name is refused (400) and names are saved without ou
                        R1-18, R1-19 ─► R1-20 ─► R1-21 ─► Release 1
 
     After sign-off: R1-22 ─► R1-23 ─► R2A ─► R2B
-    Before R2B:     R1-24 to R1-29 (independent of each other)
+    Before R2B:     R1-24 to R1-30 (independent of each other)
 
 ## Out of Scope for Release 1
 
