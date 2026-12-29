@@ -966,12 +966,17 @@ Done 2026-12-28. Before, sizes were L, Kg, Piece or Pack, rounded to two decimal
 
 Not covered: 0.5 Kg and 500 g count as different sizes, so a product can have both.
 
-### [ ] R1-27 — No Duplicate Names or Category Loops (S)
+### [x] R1-27 — No Duplicate Names or Category Loops (S)
 
-- [ ] A category or product name that already exists is refused (409), ignoring case, accents and outer spaces, on create and rename.
-- [ ] A category can't be its own parent, or the child of one of its descendants.
-- [ ] Two requests at the same time can't create a duplicate.
-- [ ] A database that already has duplicates still starts; they are reported, not merged.
+Done 2026-12-29. The rules are in `app/src/utilities/catalogNames.ts`, shared with the catalog import. No migration: a unique index would stop a database that already has duplicates from starting. Tests are in `catalogNames.integration.test.ts` unless another file is named.
+
+- [x] A category or product name that already exists is refused (409 `CATEGORY_EXISTS`, `PRODUCT_EXISTS`), ignoring case, accents and outer spaces, on create and rename. An inactive one counts too, and the message says it is inactive. Names are saved without outer spaces, and a blank one is refused (400). Tests: "is refused when it exists…", "is refused when an inactive one has it…", "is refused when it is …"; in the dialogs, "shows why a … is refused" (`CatalogDialogs.test.tsx`).
+- [x] A category can't be its own parent, or the child of one of its descendants (409 `CATEGORY_LOOP`). Tests: "can't be itself", "can't be its child", "can't be a category further down".
+- [x] A new category's parent must already exist (review F1): MySQL accepts one whose parent is the id it is about to get. A parent that doesn't exist, or is being deleted, is refused on create and update (400, field `parentCategoryId`; was a 500). Tests: "refuses a first category whose parent is the id it would get" (`emptyCatalog.integration.test.ts`), "can't be …, which doesn't exist", "can't be one being deleted: added / moved", "is saved with a new category when it exists".
+- [x] Two requests at the same time can't create a duplicate, or a loop: they take turns, by locking the first category. Forced overlap tests: "can't be taken twice at the same time: added / renamed", "can't add the same first category twice at the same time" (`emptyCatalog.integration.test.ts`, in a database of its own with no categories; review F2), "can't form a loop with one moved at the same time".
+- [x] A database that already has duplicates still starts; they are reported in the server log at each start, not merged. Test: "starts with names that are already repeated, reports them and keeps them". One that is already repeated, or in a loop, can still be edited, deactivated or fixed: "that was repeated before the rule…", "that was in a loop before the rule…".
+
+Not covered: restoring a backup keeps the names it has, duplicates included; they are reported at the next start. "œ" and "oe" count as different.
 
 ### [ ] R1-28 — Clear Category Picker (S)
 

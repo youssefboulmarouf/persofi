@@ -150,6 +150,43 @@ it("shows the server's reason for a repeated size", async () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Already has a 1 Kg variant.");
 });
 
+// R1-27: what the server refuses is explained, whether adding or editing.
+it.each([
+    [
+        "category",
+        ModalTypeEnum.ADD,
+        "CATEGORY_EXISTS",
+        'There is already a category named "Fruits".',
+    ],
+    [
+        "category",
+        ModalTypeEnum.UPDATE,
+        "CATEGORY_EXISTS",
+        'There is already a category named "Fruits".',
+    ],
+    [
+        "category",
+        ModalTypeEnum.UPDATE,
+        "CATEGORY_LOOP",
+        "Food can't go under Fruits, which is inside it.",
+    ],
+    ["product", ModalTypeEnum.ADD, "PRODUCT_EXISTS", 'There is already a product named "Pommes".'],
+    [
+        "product",
+        ModalTypeEnum.UPDATE,
+        "PRODUCT_EXISTS",
+        'There is already a product named "Pommes".',
+    ],
+])("shows why a %s is refused (%s, %s), and keeps the form", async (kind, type, code, message) => {
+    answer = () => json({ code, message }, 409);
+    const close = open(dialogs[kind], type);
+    submit(type);
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect(close).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(1);
+    expect(screen.getByDisplayValue(kind === "category" ? "Fruits" : "Pommes")).toBeInTheDocument();
+});
+
 it("says what a variant is missing instead of ignoring the button", async () => {
     const empty = { ...variant, id: 0, unitSize: 0, description: " " };
     open(

@@ -17,6 +17,7 @@ import {
     RENAME_CATEGORIES,
     RENAME_PRODUCTS,
 } from "./catalog";
+import { isWithin, keyOf } from "../src/utilities/catalogNames";
 import { parseUnitSize, unitTypeFromString } from "../src/product-variant/UnitType";
 
 type Db = Prisma.TransactionClient;
@@ -36,14 +37,6 @@ export function parseVariant(text: string) {
         throw reason;
     }
 }
-
-/** Like the database's collation: "Cafés" and "cafes" are the same name. */
-export const keyOf = (name: string) =>
-    name
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "")
-        .trim()
-        .toLowerCase();
 
 function indexByName<T extends { name: string }>(rows: T[], what: string): Map<string, T> {
     const index = new Map<string, T>();
@@ -116,16 +109,6 @@ export async function importCatalog(db: Db, apply: boolean): Promise<string[]> {
     // Stands for the id of a category that a run without --apply doesn't create.
     const NEW = 0;
 
-    /** Whether `id` is the category `ancestor` or somewhere below it. */
-    function isWithin(id: number | null, ancestor: number): boolean {
-        const seen = new Set<number>(); // Ends the walk if the data already has a loop.
-        for (let at = id; at !== null && !seen.has(at); at = parentOf.get(at) ?? null) {
-            if (at === ancestor) return true;
-            seen.add(at);
-        }
-        return false;
-    }
-
     async function category(name: string, parentCategoryId: number | null, path: string) {
         const existing = categories.get(keyOf(name));
         if (!existing) {
@@ -137,7 +120,7 @@ export async function importCatalog(db: Db, apply: boolean): Promise<string[]> {
         const move = MOVE_CATEGORIES.find((m) => m.name === name);
         const from = move && categories.get(keyOf(move.from));
         if (from && existing.parentCategoryId === from.id) {
-            if (isWithin(parentCategoryId, existing.id)) {
+            if (isWithin(parentOf, parentCategoryId, existing.id)) {
                 throw new Error(
                     `Can't move category ${name} to ${path}: that place is inside ${name} ` +
                         "itself. Change its parent under Categories, then run this again.",

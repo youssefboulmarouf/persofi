@@ -4,6 +4,7 @@ import NotFoundError from "../utilities/errors/NotFoundError";
 import BadRequestError from "../utilities/errors/BadRequestError";
 import ConflictError from "../utilities/errors/ConflictError";
 import { runPosting } from "../transaction/PostingLocks";
+import { keyOf, lockCatalogNames, refuseTakenName, requireName } from "../utilities/catalogNames";
 
 export class ProductService extends BaseService {
     constructor() {
@@ -30,31 +31,41 @@ export class ProductService extends BaseService {
     async create(product: ProductJson): Promise<ProductJson> {
         this.logger.log(`Create new product`, product);
 
-        return ProductJson.from(
-            await this.prisma.product.create({
-                data: {
-                    name: product.getName(),
-                    categoryId: product.getCategoryId(),
-                    active: true,
-                },
-            }),
-        );
+        const name = requireName(product.getName());
+
+        return runPosting(async (tx) => {
+            // A product needs a category, so there is always one to lock.
+            await lockCatalogNames(tx);
+            refuseTakenName(await tx.product.findMany(), name, "product");
+            return ProductJson.from(
+                await tx.product.create({
+                    data: { name, categoryId: product.getCategoryId(), active: true },
+                }),
+            );
+        });
     }
 
     async update(id: number, product: ProductJson): Promise<ProductJson> {
         this.logger.log(`Update product with [id=${id}]`);
         BadRequestError.throwIf(id != product.getId(), `Product id mismatch`);
 
-        const existingProduct = await this.getById(id);
-
-        this.logger.log(`Update existing product`, existingProduct);
-        this.logger.log(`Product updated data`, product);
+        const name = requireName(product.getName());
 
         return runPosting(async (tx) => {
+            await lockCatalogNames(tx);
+            const products = await tx.product.findMany();
+            const existing = products.find((p) => p.id === id);
+            NotFoundError.throwIf(!existing, `Product with [id:${id}] not found`);
+
+            this.logger.log(`Update existing product`, existing);
+            this.logger.log(`Product updated data`, product);
+
+            // A repeat from before this rule can still be edited while its name stays.
+            if (keyOf(name) !== keyOf(existing!.name)) refuseTakenName(products, name, "product");
             const saved = await tx.product.update({
                 where: { id },
                 data: {
-                    name: product.getName(),
+                    name,
                     categoryId: product.getCategoryId(),
                     active: product.isActive(),
                 },

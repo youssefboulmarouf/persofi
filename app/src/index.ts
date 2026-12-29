@@ -2,7 +2,9 @@ import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
 import router from "./resources";
-import { disconnectPrisma } from "./utilities/prisma";
+import { disconnectPrisma, prisma } from "./utilities/prisma";
+import { findRepeatedNames } from "./utilities/catalogNames";
+import Logger from "./utilities/Logger";
 import { validateEnv } from "./utilities/validateEnv";
 import { bodyParserErrors, RESTORE_BODY_LIMIT } from "./utilities/bodyParserErrors";
 
@@ -30,6 +32,12 @@ if (process.env.NODE_ENV !== "test") {
     server = app.listen(port, host, () => {
         console.log(`Server running on http://${host}:${port}`);
     });
+
+    // Reported, never merged. The server runs either way.
+    const logger = new Logger("CatalogNames");
+    findRepeatedNames(prisma)
+        .then((lines) => lines.forEach((line) => logger.warn(line)))
+        .catch((error) => logger.error("Couldn't look for repeated names", error));
 
     const shutdown = (signal: string) => {
         console.log(`Received ${signal}, shutting down gracefully`);
