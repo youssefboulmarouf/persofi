@@ -1,5 +1,6 @@
 import { FC, useEffect, useState } from "react";
 import {
+    Alert,
     Dialog,
     DialogActions,
     DialogContent,
@@ -12,9 +13,14 @@ import Button from "@mui/material/Button";
 import LoadingComponent from "../common/LoadingComponent";
 import FormLabel from "../common/FormLabel";
 import { getActionButton } from "../common/Utilities";
-import { ModalTypeEnum, BrandJson, AccountTypeEnum, CurrencyEnum } from "../../model/PersofiModels";
-import { useAddBrand, useUpdateBrand, useDeleteBrand } from "../../hooks/useBrands";
-import { useTransactions } from "../../hooks/useTransactions";
+import { ModalTypeEnum, BrandJson } from "../../model/PersofiModels";
+import {
+    useAddBrand,
+    useUpdateBrand,
+    useDeleteBrand,
+    useDeactivateBrand,
+} from "../../hooks/useBrands";
+import { ApiError } from "../../api/TransactionsApi";
 
 interface BrandDialogProps {
     selectedBrand: BrandJson;
@@ -33,25 +39,28 @@ export const BrandDialog: FC<BrandDialogProps> = ({
     const [brandUrl, setBrandUrl] = useState<string>("");
     const [isActive, setIsActive] = useState<boolean>(true);
     const [isLoading, setIsLoading] = useState<boolean>(false);
+    const [failure, setFailure] = useState<string | null>(null);
 
     const { mutateAsync: addBrand } = useAddBrand();
     const { mutateAsync: updateBrand } = useUpdateBrand();
     const { mutateAsync: deleteBrand } = useDeleteBrand();
-
-    const { data: transactionsData } = useTransactions();
-    const transactions = transactionsData || [];
+    const { mutateAsync: deactivateBrand } = useDeactivateBrand();
 
     useEffect(() => {
-        if (openDialog && selectedBrand) {
-            setBrandName(selectedBrand.name ?? "");
-            setBrandUrl(selectedBrand.url ?? "");
-            setIsActive(selectedBrand.active ?? true);
-        }
-    }, [openDialog, selectedBrand]);
+        setBrandName(selectedBrand.name ?? "");
+        setBrandUrl(selectedBrand.url ?? "");
+        setIsActive(selectedBrand.active ?? true);
+        setFailure(null);
+    }, [selectedBrand, dialogType, openDialog]);
 
     const handleSubmit = async () => {
-        setIsLoading(true);
+        if (dialogType !== ModalTypeEnum.DELETE && brandName.trim() === "") {
+            setFailure("Enter the brand's name.");
+            return;
+        }
 
+        setIsLoading(true);
+        setFailure(null);
         try {
             if (dialogType === ModalTypeEnum.ADD) {
                 await addBrand({
@@ -68,29 +77,19 @@ export const BrandDialog: FC<BrandDialogProps> = ({
                     active: isActive,
                 });
             } else if (dialogType === ModalTypeEnum.DELETE) {
-                const brandTransactions = transactions
-                    .flatMap((tr) => tr.items)
-                    .filter((item) => item.brandId === selectedBrand.id);
-
-                if (brandTransactions.length > 1) {
-                    console.log(
-                        `Brand with [id=${selectedBrand.id}] have ${brandTransactions.length} transactions, deactivate instead of delete`,
-                    );
-                    await updateBrand({
-                        id: selectedBrand.id,
-                        name: brandName.trim(),
-                        url: brandUrl.trim(),
-                        active: isActive,
-                    });
-                } else {
+                try {
                     await deleteBrand(selectedBrand);
+                } catch (err) {
+                    if (!(err instanceof ApiError) || err.code !== "BRAND_IN_USE") throw err;
+                    // What uses it must keep it: deactivate it instead.
+                    await deactivateBrand(selectedBrand.id);
                 }
             }
+            emptyForm();
         } catch (err) {
-            console.log(`Error while ${dialogType} brand`, err);
+            setFailure(err instanceof Error ? err.message : String(err));
         } finally {
             setIsLoading(false);
-            emptyForm();
         }
     };
 
@@ -113,6 +112,11 @@ export const BrandDialog: FC<BrandDialogProps> = ({
             </DialogTitle>
 
             <DialogContent>
+                {failure && (
+                    <Alert severity="error" sx={{ mb: 2 }}>
+                        {failure}
+                    </Alert>
+                )}
                 {isLoading ? (
                     <LoadingComponent message={"Processing..."} />
                 ) : (
@@ -145,7 +149,7 @@ export const BrandDialog: FC<BrandDialogProps> = ({
                 {getActionButton(
                     dialogType,
                     handleSubmit,
-                    `${dialogType} Account`,
+                    `${dialogType} Brand`,
                     brandName === "" || isLoading,
                 )}
                 <Button variant="outlined" onClick={emptyForm}>

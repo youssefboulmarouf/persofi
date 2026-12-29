@@ -989,14 +989,16 @@ Done 2026-12-29. `CategoryPicker` is shared by transaction items, products and r
 
 Not covered: the category filter on the products page and the parent picker in the category dialog are still plain lists. A draft still loses an account, store, person, variant or brand that was deactivated since, when it is saved again.
 
-### [ ] R1-29 — Deleting Brands, Stores and People Never Changes Past Transactions (S)
+### [x] R1-29 — Deleting Brands, Stores and People Never Changes Past Transactions (S)
 
-The same loss R1-25 fixed for the catalog. The database clears a deleted brand on items, and a deleted store or person on transactions and recurring payments. The server doesn't check, and the dialogs decide from the loaded transactions: brands and stores are deleted when used exactly once, and nobody looks at recurring payments. Deleting a brand used twice or more does nothing at all, because the dialog saves it with its active flag unchanged.
+Done 2026-12-29. The same loss R1-25 fixed for the catalog. The database clears a deleted brand on items, and a deleted store or person on transactions and recurring payments. Before, the server didn't check, and the dialogs decided from the loaded transactions: brands and stores were deleted when used exactly once, and nobody looked at recurring payments. Deleting a brand used twice or more did nothing at all, because the dialog saved it with its active flag unchanged. Server tests are in `referenceDeletes.integration.test.ts`, dialog tests in `ReferenceDialogs.test.tsx`.
 
-- [ ] The server refuses (409 `BRAND_IN_USE`, `STORE_IN_USE`, `PERSON_IN_USE`) to delete a brand that an item uses, or a store or person that a transaction or recurring payment uses. Nothing is written.
-- [ ] The check and the delete are one database transaction, with the row locked (forced overlap test for each).
-- [ ] When refused, the dialogs deactivate instead, through an endpoint that changes only the active flag, as in R1-25.
-- [ ] The three dialogs show why a save failed and keep the form. A name that already exists (brands and stores are unique) says so (409) instead of failing with a 500.
+- [x] The server refuses (409 `BRAND_IN_USE`, `STORE_IN_USE`, `PERSON_IN_USE`) to delete a brand that an item uses, or a store or person that a transaction or recurring payment uses. Nothing is written. Tests, for each use, drafts included: "can't be deleted, and nothing changes"; "is deleted when nothing uses it, and nothing else changes".
+- [x] The check and the delete are one database transaction, with the row locked. Forced overlap test for each use: "can't be deleted while that is being saved: the delete waits, then is refused".
+- [x] When refused, the dialogs deactivate instead, through an endpoint that changes only the active flag (`PUT /api/<kind>s/:id/deactivate`), as in R1-25. Tests: "is deactivated by changing only its flag", "deactivates what is in use, sending none of its values".
+- [x] The three dialogs show why a save failed and keep the form. A name that already exists (brands and stores are unique) says so (409 `BRAND_EXISTS`, `STORE_EXISTS`) instead of failing with a 500. Tests: "can't be taken twice", "says why it couldn't be saved and keeps the form", "shows that a … name is taken, and keeps the form".
+
+Changed on the way: a blank name is refused (400) and names are saved without outer spaces, as in R1-27. Two people may still have the same name.
 
 ---
 

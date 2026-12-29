@@ -1,6 +1,12 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { REFERENCE_STALE_MS } from "./staleTimes";
-import { fetchBrands, createBrand, updateBrand, deleteBrand } from "../api/BrandsApi";
+import {
+    fetchBrands,
+    createBrand,
+    updateBrand,
+    deleteBrand,
+    deactivateBrand,
+} from "../api/BrandsApi";
 
 export const useBrands = () => {
     return useQuery({
@@ -34,6 +40,16 @@ export const useDeleteBrand = () => {
     const queryClient = useQueryClient();
     return useMutation({
         mutationFn: deleteBrand,
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ["brands"] });
+        },
+    });
+};
+
+export const useDeactivateBrand = () => {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: deactivateBrand,
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["brands"] });
         },

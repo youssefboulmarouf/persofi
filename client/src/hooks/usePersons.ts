@@ -1,6 +1,12 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { REFERENCE_STALE_MS } from "./staleTimes";
-import { fetchPersons, createPerson, updatePerson, deletePerson } from "../api/PersonsApi";
+import {
+    fetchPersons,
+    createPerson,
+    updatePerson,
+    deletePerson,
+    deactivatePerson,
+} from "../api/PersonsApi";
 
 export const usePersons = () => {
     return useQuery({
@@ -34,6 +40,16 @@ export const useDeletePerson = () => {
     const queryClient = useQueryClient();
     return useMutation({
         mutationFn: deletePerson,
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ["persons"] });
+        },
+    });
+};
+
+export const useDeactivatePerson = () => {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: deactivatePerson,
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["persons"] });
         },

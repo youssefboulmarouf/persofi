@@ -1,4 +1,5 @@
 import { StoreJson } from "../model/PersofiModels";
+import { apiFailure } from "./apiFailure";
 
 export const fetchStores = async (): Promise<StoreJson[]> => {
     const res = await fetch(`${process.env.REACT_APP_API_BASE_URL}/api/stores`);
@@ -16,8 +17,7 @@ export const createStore = async (storeJson: StoreJson): Promise<StoreJson> => {
         body: JSON.stringify(storeJson),
     });
     if (!res.ok) {
-        console.log(res);
-        throw new Error("Failed to create store");
+        throw await apiFailure(res, "The store couldn't be saved.");
     }
     return res.json();
 };
@@ -29,10 +29,17 @@ export const updateStore = async (storeJson: StoreJson): Promise<StoreJson> => {
         body: JSON.stringify(storeJson),
     });
     if (!res.ok) {
-        console.log(res);
-        throw new Error("Failed to update store");
+        throw await apiFailure(res, "The store couldn't be saved.");
     }
     return res.json();
+};
+
+/** Changes only whether it is active, so edits made elsewhere since it was loaded stay. */
+export const deactivateStore = async (id: number): Promise<void> => {
+    const res = await fetch(`${process.env.REACT_APP_API_BASE_URL}/api/stores/${id}/deactivate`, {
+        method: "PUT",
+    });
+    if (!res.ok) throw await apiFailure(res, "The store couldn't be deactivated.");
 };
 
 export const deleteStore = async (storeJson: StoreJson): Promise<void> => {
@@ -40,7 +47,6 @@ export const deleteStore = async (storeJson: StoreJson): Promise<void> => {
         method: "DELETE",
     });
     if (!res.ok) {
-        console.log(res);
-        throw new Error("Failed to delete store");
+        throw await apiFailure(res, "The store couldn't be deleted.");
     }
 };

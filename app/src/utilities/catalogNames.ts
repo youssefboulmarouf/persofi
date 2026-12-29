@@ -1,5 +1,6 @@
-// Names of categories and products (R1-27): each is used once, active or not. There is no unique
-// index, because a database from before this rule may have repeats and must still start.
+// Names in the reference data. A category or product name is used once, active or not (R1-27).
+// They have no unique index, because a database from before this rule may have repeats and must
+// still start. Brand and store names have one (R1-29); people may share a name.
 
 import { DbClient } from "./BaseService";
 import BadRequestError from "./errors/BadRequestError";
@@ -43,6 +44,25 @@ export function refuseTakenName(rows: Named[], name: string, what: "category" | 
             `"${taken?.name}". Use that one, or choose another name.`,
         `${what.toUpperCase()}_EXISTS`,
     );
+}
+
+/** Brand and store names are unique in the database; says so instead of failing with a 500. */
+export async function refusingTakenName<T>(
+    what: "brand" | "store",
+    name: string,
+    save: Promise<T>,
+): Promise<T> {
+    try {
+        return await save;
+    } catch (error) {
+        ConflictError.throwIf(
+            (error as { code?: string }).code === "P2002",
+            `There is already a ${what} named "${name}", active or not. Use that one, or choose ` +
+                "another name.",
+            `${what.toUpperCase()}_EXISTS`,
+        );
+        throw error;
+    }
 }
 
 /** Whether the category `id` is `ancestor` or somewhere below it. */

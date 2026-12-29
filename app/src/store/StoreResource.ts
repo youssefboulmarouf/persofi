@@ -36,6 +36,13 @@ router.put(
     }),
 );
 
+router.put(
+    "/:id/deactivate",
+    handleAsync(async (req: Request, res: Response) => {
+        res.status(200).json(await storeService.deactivate(Number(req.params.id)));
+    }),
+);
+
 router.delete(
     "/:id",
     handleAsync(async (req: Request, res: Response) => {

@@ -1,5 +1,6 @@
 import { FC, useEffect, useState } from "react";
 import {
+    Alert,
     Dialog,
     DialogActions,
     DialogContent,
@@ -13,8 +14,13 @@ import LoadingComponent from "../common/LoadingComponent";
 import FormLabel from "../common/FormLabel";
 import { getActionButton } from "../common/Utilities";
 import { ModalTypeEnum, PersonJson } from "../../model/PersofiModels";
-import { useAddPerson, useUpdatePerson, useDeletePerson } from "../../hooks/usePersons";
-import { useTransactions } from "../../hooks/useTransactions";
+import {
+    useAddPerson,
+    useUpdatePerson,
+    useDeletePerson,
+    useDeactivatePerson,
+} from "../../hooks/usePersons";
+import { ApiError } from "../../api/TransactionsApi";
 
 interface PersonDialogProps {
     selectedPerson: PersonJson;
@@ -32,20 +38,18 @@ export const PersonDialog: FC<PersonDialogProps> = ({
     const [personName, setPersonName] = useState<string>("");
     const [isActive, setIsActive] = useState<boolean>(true);
     const [isLoading, setIsLoading] = useState<boolean>(false);
+    const [failure, setFailure] = useState<string | null>(null);
 
     const { mutateAsync: addPerson } = useAddPerson();
     const { mutateAsync: updatePerson } = useUpdatePerson();
     const { mutateAsync: deletePerson } = useDeletePerson();
-
-    const { data: transactionsData } = useTransactions();
-    const transactions = transactionsData || [];
+    const { mutateAsync: deactivatePerson } = useDeactivatePerson();
 
     useEffect(() => {
-        if (openDialog && selectedPerson) {
-            setPersonName(selectedPerson.name ?? "");
-            setIsActive(selectedPerson.active ?? true);
-        }
-    }, [openDialog, selectedPerson]);
+        setPersonName(selectedPerson.name ?? "");
+        setIsActive(selectedPerson.active ?? true);
+        setFailure(null);
+    }, [selectedPerson, dialogType, openDialog]);
 
     const emptyForm = () => {
         setPersonName("");
@@ -55,14 +59,13 @@ export const PersonDialog: FC<PersonDialogProps> = ({
     };
 
     const handleSubmit = async () => {
-        if (!personName) {
-            // show error
-            console.log(`Missing personName`);
+        if (dialogType !== ModalTypeEnum.DELETE && personName.trim() === "") {
+            setFailure("Enter the person's name.");
             return;
         }
 
         setIsLoading(true);
-
+        setFailure(null);
         try {
             if (dialogType === ModalTypeEnum.ADD) {
                 await addPerson({
@@ -77,27 +80,17 @@ export const PersonDialog: FC<PersonDialogProps> = ({
                     active: isActive,
                 });
             } else if (dialogType === ModalTypeEnum.DELETE) {
-                const personTransactions = transactions.filter(
-                    (tr) => tr.personId == selectedPerson.id,
-                );
-                console.log(`personTransactions: ${personTransactions.length}`);
-
-                if (personTransactions.length > 0) {
-                    console.log(
-                        `Person with [id=${selectedPerson.id}] have ${personTransactions.length} transactions, deactivate instead of delete`,
-                    );
-                    await updatePerson({
-                        id: selectedPerson.id,
-                        name: personName.trim(),
-                        active: false,
-                    });
-                } else {
+                try {
                     await deletePerson(selectedPerson);
+                } catch (err) {
+                    if (!(err instanceof ApiError) || err.code !== "PERSON_IN_USE") throw err;
+                    // What uses them must keep them: deactivate them instead.
+                    await deactivatePerson(selectedPerson.id);
                 }
             }
             emptyForm();
         } catch (err) {
-            console.log(`Error while ${dialogType} person`, err);
+            setFailure(err instanceof Error ? err.message : String(err));
         } finally {
             setIsLoading(false);
         }
@@ -113,6 +106,11 @@ export const PersonDialog: FC<PersonDialogProps> = ({
                 {dialogType} Person: {selectedPerson.name}
             </DialogTitle>
             <DialogContent>
+                {failure && (
+                    <Alert severity="error" sx={{ mb: 2 }}>
+                        {failure}
+                    </Alert>
+                )}
                 {isLoading ? (
                     <LoadingComponent message={"Loading Persons..."} />
                 ) : (

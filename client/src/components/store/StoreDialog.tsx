@@ -2,6 +2,7 @@ import { FC, useEffect, useState } from "react";
 import { ModalTypeEnum, StoreJson } from "../../model/PersofiModels";
 import { getActionButton } from "../common/Utilities";
 import {
+    Alert,
     Dialog,
     DialogActions,
     DialogContent,
@@ -13,8 +14,13 @@ import {
 import LoadingComponent from "../common/LoadingComponent";
 import FormLabel from "../common/FormLabel";
 import Button from "@mui/material/Button";
-import { useAddStore, useUpdateStore, useDeleteStore } from "../../hooks/useStores";
-import { useTransactions } from "../../hooks/useTransactions";
+import {
+    useAddStore,
+    useUpdateStore,
+    useDeleteStore,
+    useDeactivateStore,
+} from "../../hooks/useStores";
+import { ApiError } from "../../api/TransactionsApi";
 
 interface StoreDialogProps {
     selectedStore: StoreJson;
@@ -33,22 +39,28 @@ export const StoreDialog: FC<StoreDialogProps> = ({
     const [storeUrl, setStoreUrl] = useState<string>("");
     const [isActive, setIsActive] = useState<boolean>(true);
     const [isLoading, setIsLoading] = useState<boolean>(false);
+    const [failure, setFailure] = useState<string | null>(null);
 
     const { mutateAsync: addStore } = useAddStore();
     const { mutateAsync: updateStore } = useUpdateStore();
     const { mutateAsync: deleteStore } = useDeleteStore();
-
-    const { data: transactionsData } = useTransactions();
-    const transactions = transactionsData || [];
+    const { mutateAsync: deactivateStore } = useDeactivateStore();
 
     useEffect(() => {
         setStoreName(selectedStore.name ?? "");
-        setIsActive(selectedStore.active ?? true);
         setStoreUrl(selectedStore.url ?? "");
-    }, [selectedStore, dialogType]);
+        setIsActive(selectedStore.active ?? true);
+        setFailure(null);
+    }, [selectedStore, dialogType, openDialog]);
 
     const handleSubmit = async () => {
+        if (dialogType !== ModalTypeEnum.DELETE && storeName.trim() === "") {
+            setFailure("Enter the store's name.");
+            return;
+        }
+
         setIsLoading(true);
+        setFailure(null);
         try {
             if (dialogType === ModalTypeEnum.ADD) {
                 await addStore({
@@ -65,29 +77,19 @@ export const StoreDialog: FC<StoreDialogProps> = ({
                     active: isActive,
                 });
             } else if (dialogType === ModalTypeEnum.DELETE) {
-                const storeTransactions = transactions.filter(
-                    (tr) => tr.storeId === selectedStore.id,
-                );
-
-                if (storeTransactions.length > 1) {
-                    console.log(
-                        `Store with [id=${selectedStore.id}] have ${storeTransactions.length} transactions, deactivate instead of delete`,
-                    );
-                    await updateStore({
-                        id: selectedStore.id,
-                        name: selectedStore.name,
-                        url: selectedStore.url,
-                        active: false,
-                    });
-                } else {
+                try {
                     await deleteStore(selectedStore);
+                } catch (err) {
+                    if (!(err instanceof ApiError) || err.code !== "STORE_IN_USE") throw err;
+                    // What uses it must keep it: deactivate it instead.
+                    await deactivateStore(selectedStore.id);
                 }
             }
+            emptyForm();
         } catch (err) {
-            console.log(`Error while ${dialogType} store`, err);
+            setFailure(err instanceof Error ? err.message : String(err));
         } finally {
             setIsLoading(false);
-            closeDialog();
         }
     };
 
@@ -109,6 +111,11 @@ export const StoreDialog: FC<StoreDialogProps> = ({
             </DialogTitle>
 
             <DialogContent>
+                {failure && (
+                    <Alert severity="error" sx={{ mb: 2 }}>
+                        {failure}
+                    </Alert>
+                )}
                 {isLoading ? (
                     <LoadingComponent message={"Processing..."} />
                 ) : (
@@ -147,7 +154,7 @@ export const StoreDialog: FC<StoreDialogProps> = ({
                     `${dialogType} Store`,
                     storeName === "" || isLoading,
                 )}
-                <Button variant="outlined" onClick={closeDialog}>
+                <Button variant="outlined" onClick={emptyForm}>
                     Cancel
                 </Button>
             </DialogActions>
