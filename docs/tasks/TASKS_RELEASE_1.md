@@ -916,9 +916,9 @@ Added 2026-12-27 after reviewing the product data. Not part of the Release 1 sig
 
 **Found.** The database held only the starter data: 30 categories, 29 products and no variants. Items link to variants, so no product could be picked. There were no duplicates, orphans or loops, but nothing prevents them.
 
-### [ ] R1-24 — Import the Catalog and Tidy Up (S)
+### [x] R1-24 — Import the Catalog and Tidy Up (S)
 
-Written, not run on the real data yet. `app/prisma/catalog.ts` is the list to review; `app/prisma/importCatalog.ts` adds it. How to run it: "Product catalog import" in `docs/OPERATIONS.md`.
+Done 2026-12-28. `app/prisma/catalog.ts` is the list; `app/prisma/importCatalog.ts` adds it. How to run it: "Product catalog import" in `docs/OPERATIONS.md`.
 
 On the starter data it adds 63 categories and 234 products with variants, and gives the 29 existing products variants. Tidy-up: Dairy is renamed to Dairy & Alternatives, Sugar moves to Baking Supplies, Olive Oil to Oils & Vinegars and Baby Care to Family & Kids, and the unused Other > Miscellaneous is deleted.
 
@@ -933,8 +933,8 @@ Product names are in the French of France, with the Canadian name in parentheses
 - [x] A renamed category keeps its id and products; if both names are in use, neither is touched. Test: "renames a category in place, unless both names are in use".
 - [x] The catalog review (2026-12-27) is applied. Left out because they overlap with an entry in the list: Baking Paper (Parchment Paper), Frozen Fish Fillets (every fish has a frozen variant), First Aid Supplies as a product (it is a category), Car Wash (Car Maintenance), Childcare Supplies (Baby Care), Accommodation (Travel & Hotels), Charitable Giving (Donations).
 - [x] A renamed starter product keeps its id; if both names are in use, neither is touched. Tests: "renames the starter products in place, unless both names are in use", "lists every product that is renamed or moved".
-- [ ] The final list is approved by the user. The content is kept as it is (2026-12-27): what to remove is decided after using the app for a while. The French names are still to be looked over.
-- [ ] It is run on the real data, after a backup.
+- [x] The final list is approved by the user, French names included (2026-12-28). What to remove is decided after using the app for a while.
+- [x] It is run on the real data, after a backup (both by the user). Checked read-only on 2026-12-28: 92 categories without a repeated name, 263 products and 359 variants, as in the catalog; Dairy renamed, Baby Care moved and Miscellaneous gone.
 
 ### [x] R1-25 — Deleting Catalog Data Never Changes Past Items (S)
 
@@ -951,7 +951,7 @@ Done 2026-12-28. Before: the category dialog deactivated a category used by two 
 
 Changed on the way: deleting a product no item uses now deletes it with its variants; before, any variant meant it was only deactivated. Policy for a category with subcategories: deleting it deactivates it and its direct subcategories, whether it is unused (the server does it) or in use (refused, then the dialog deactivates it). Unticking Active in the edit dialog still changes that category only.
 
-Not covered: brands and stores have the same `length > 1` check in their dialogs and no check on the server.
+Not covered: brands, stores and people have the same problem; see R1-29.
 
 ### [ ] R1-26 — Exact Sizes (S)
 
@@ -976,6 +976,15 @@ The picker lists parents and subcategories together, alphabetically. Using both 
 - [ ] Items already saved with a parent keep it.
 - [ ] Adding up by parent on the dashboard stays in F1 (reporting).
 
+### [ ] R1-29 — Deleting Brands, Stores and People Never Changes Past Transactions (S)
+
+The same loss R1-25 fixed for the catalog. The database clears a deleted brand on items, and a deleted store or person on transactions and recurring payments. The server doesn't check, and the dialogs decide from the loaded transactions: brands and stores are deleted when used exactly once, and nobody looks at recurring payments. Deleting a brand used twice or more does nothing at all, because the dialog saves it with its active flag unchanged.
+
+- [ ] The server refuses (409 `BRAND_IN_USE`, `STORE_IN_USE`, `PERSON_IN_USE`) to delete a brand that an item uses, or a store or person that a transaction or recurring payment uses. Nothing is written.
+- [ ] The check and the delete are one database transaction, with the row locked (forced overlap test for each).
+- [ ] When refused, the dialogs deactivate instead, through an endpoint that changes only the active flag, as in R1-25.
+- [ ] The three dialogs show why a save failed and keep the form. A name that already exists (brands and stores are unique) says so (409) instead of failing with a 500.
+
 ---
 
 ## Dependency Overview
@@ -993,7 +1002,7 @@ The picker lists parents and subcategories together, alphabetically. Using both 
                        R1-18, R1-19 ─► R1-20 ─► R1-21 ─► Release 1
 
     After sign-off: R1-22 ─► R1-23 ─► R2A ─► R2B
-    Before R2B:     R1-24, R1-25, R1-26, R1-27, R1-28 (independent of each other)
+    Before R2B:     R1-24 to R1-29 (independent of each other)
 
 ## Out of Scope for Release 1
 
