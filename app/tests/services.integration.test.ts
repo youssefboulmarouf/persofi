@@ -255,7 +255,15 @@ describe("Accounts API – delete an unused account", () => {
     });
 
     it("refuses one a recurring payment uses and deletes nothing", async () => {
-        await prisma.recurringPayment.create({
+        await addRecurringPayment();
+        const res = await request(app).delete(`/api/accounts/${id}`);
+        expect(res.status).toBe(409);
+        expect(res.body.code).toBe("ACCOUNT_HAS_RECURRING_PAYMENTS");
+        expect(await left()).toEqual({ account: 1, transactions: 1, balances: 1 });
+    });
+
+    const addRecurringPayment = (db: Pick<PrismaClient, "recurringPayment"> = prisma) =>
+        db.recurringPayment.create({
             data: {
                 name: "Gym",
                 amount: 10,
@@ -264,10 +272,128 @@ describe("Accounts API – delete an unused account", () => {
                 payAccountId: id,
             },
         });
+
+    // An itemized expense, processed, so there is everything a refusal must leave alone.
+    const addExpense = async () => {
+        const created = await request(app)
+            .post("/api/transactions")
+            .send({
+                date: "2030-01-15T00:00:00.000Z",
+                type: "Expense",
+                notes: "",
+                processed: false,
+                payAccountId: id,
+                counterpartyAccountId: null,
+                storeId: null,
+                personId: null,
+                refundOfId: null,
+                subtotal: 10,
+                taxTotal: 0,
+                grandTotal: 10,
+                amount: 0,
+                items: [{ description: "Towel", quantity: 1, unitPrice: 10, lineTotal: 10 }],
+            });
+        expect(created.status).toBe(201);
+        const processed = await request(app).post(`/api/transactions/${created.body.id}/process`);
+        expect(processed.status).toBe(201);
+    };
+
+    /** Everything stored about the account. */
+    const stored = async () => {
+        const transaction = { OR: [{ payAccountId: id }, { counterpartyAccountId: id }] };
+        const orderBy = { id: "asc" } as const;
+        return {
+            account: await prisma.account.findUniqueOrThrow({ where: { id } }),
+            balances: await prisma.balance.findMany({ where: { accountId: id }, orderBy }),
+            transactions: await prisma.transaction.findMany({ where: transaction, orderBy }),
+            items: await prisma.transactionItem.findMany({ where: { transaction }, orderBy }),
+            recurring: await prisma.recurringPayment.findMany({
+                where: { payAccountId: id },
+                orderBy,
+            }),
+        };
+    };
+
+    it("refuses one with both transactions and a recurring payment for the payment", async () => {
+        await addExpense();
+        await addRecurringPayment();
+        const before = await stored();
+        expect(before.account.active).toBe(true);
+        expect(before.transactions.map((t) => t.processed)).toEqual([true, true]);
+        expect(before.balances).toHaveLength(2);
+        expect(before.items).toHaveLength(1);
+        expect(before.recurring).toHaveLength(1);
+
         const res = await request(app).delete(`/api/accounts/${id}`);
         expect(res.status).toBe(409);
         expect(res.body.code).toBe("ACCOUNT_HAS_RECURRING_PAYMENTS");
+        expect(await stored()).toEqual(before);
+    });
+
+    it("is deactivated by changing only its flag, keeping edits made since", async () => {
+        await addExpense();
+        const refused = await request(app).delete(`/api/accounts/${id}`);
+        expect(refused.body.code).toBe("ACCOUNT_IN_USE");
+        // Another tab saves the account between the refusal and the deactivation.
+        const edit = { id, name: "Renamed", accountType: "Saving", currency: "USD", active: true };
+        expect((await request(app).put(`/api/accounts/${id}`).send(edit)).status).toBe(200);
+        const before = await stored();
+
+        const res = await request(app).put(`/api/accounts/${id}/deactivate`);
+        expect(res.status).toBe(200);
+        expect(res.body).toEqual({ ...edit, active: false });
+        expect(await stored()).toEqual({
+            ...before,
+            account: { ...before.account, active: false },
+        });
+    });
+
+    it("isn't deactivated when a recurring payment was added since the refusal", async () => {
+        await addExpense();
+        const refused = await request(app).delete(`/api/accounts/${id}`);
+        expect(refused.body.code).toBe("ACCOUNT_IN_USE");
+        await addRecurringPayment();
+        const before = await stored();
+
+        const res = await request(app).put(`/api/accounts/${id}/deactivate`);
+        expect(res.status).toBe(409);
+        expect(res.body.code).toBe("ACCOUNT_HAS_RECURRING_PAYMENTS");
+        expect(await stored()).toEqual(before);
+        expect(before.account.active).toBe(true);
+    });
+
+    it("waits for a recurring payment being added and then isn't deactivated", async () => {
+        let release!: () => void;
+        let held!: () => void;
+        const released = new Promise<void>((resolve) => (release = resolve));
+        const holding = new Promise<void>((resolve) => (held = resolve));
+        // Saving the payment locks its account through the foreign key.
+        const adding = prisma.$transaction(async (tx) => {
+            await addRecurringPayment(tx);
+            held();
+            await released;
+        });
+        await holding;
+        const deactivating = request(app)
+            .put(`/api/accounts/${id}/deactivate`)
+            .then((r) => r);
+        try {
+            await waitForLockWait("Account");
+        } finally {
+            release();
+        }
+        await adding;
+        const res = await deactivating;
+        expect(res.status).toBe(409);
+        expect(res.body.code).toBe("ACCOUNT_HAS_RECURRING_PAYMENTS");
+        expect((await stored()).account.active).toBe(true);
         expect(await left()).toEqual({ account: 1, transactions: 1, balances: 1 });
+    });
+
+    it("answers 404 when deactivating one that doesn't exist", async () => {
+        const res = await request(app).put("/api/accounts/999999999/deactivate");
+        expect(res.status).toBe(404);
+        expect(res.body.code).toBe("NOT_FOUND");
     });
 
     it("still refuses to delete the starting balance by itself", async () => {

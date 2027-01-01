@@ -1,6 +1,12 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { REFERENCE_STALE_MS } from "./staleTimes";
-import { fetchAccounts, createAccount, updateAccount, deleteAccount } from "../api/AccountsApi";
+import {
+    fetchAccounts,
+    createAccount,
+    updateAccount,
+    deleteAccount,
+    deactivateAccount,
+} from "../api/AccountsApi";
 import { recurringKeys, transactionKeys } from "./transactionCache";
 import { AccountJson } from "../model/PersofiModels";
 
@@ -29,6 +35,18 @@ export const useUpdateAccount = () => {
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["accounts"] });
             // What is due carries the account's name and whether it is active.
+            queryClient.invalidateQueries({ queryKey: recurringKeys.allDue });
+        },
+    });
+};
+
+export const useDeactivateAccount = () => {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: deactivateAccount,
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ["accounts"] });
+            // What is due carries whether the account is active.
             queryClient.invalidateQueries({ queryKey: recurringKeys.allDue });
         },
     });

@@ -904,9 +904,16 @@ Deleting an account that only had its starting balance failed with `TRANSACTION_
 
 `DELETE /api/accounts/:id` now does it all in one database transaction, under the account's row lock. It is the only way a processed transaction is deleted, and only for an account with nothing but its starting balance.
 - [x] The account goes with its starting balance; also one left without its balance by the old bug. Tests: "deletes it with its starting balance", "deletes one whose balance an earlier failed delete already removed".
-- [x] An account with other transactions is refused (409 `ACCOUNT_IN_USE`) and nothing is deleted; the dialog then deactivates it, as before. Tests: "refuses an account with other transactions…", "waits for a posting on the account and then refuses" (forced overlap), "deactivates an account that has transactions".
+- [x] An account with other transactions is refused (409 `ACCOUNT_IN_USE`) and nothing is deleted; the dialog then deactivates it, as before. Tests: "refuses an account with other transactions…", "waits for a posting on the account and then refuses" (forced overlap), "deactivates an account that has transactions, sending none of its values".
 - [x] An account a recurring payment uses is refused (409 `ACCOUNT_HAS_RECURRING_PAYMENTS`) and the dialog says why. Tests: "refuses one a recurring payment uses…", "says why when it can't be deleted, and stays open".
 - [x] The starting balance still can't be deleted by itself. Test: "still refuses to delete the starting balance by itself".
+
+Follow-up (2027-01-01), from a review. An account with both transactions and a recurring payment was refused as `ACCOUNT_IN_USE`, so the dialog deactivated it under the payment. And the dialog deactivated by saving the whole account as it had loaded it, undoing edits made since in another tab.
+- [x] A recurring payment is the reason given even when the account also has transactions; it stays active and nothing changes. Tests: "refuses one with both transactions and a recurring payment for the payment", "says why when it can't be deleted, and stays open" (no second request).
+- [x] The dialog deactivates through `PUT /api/accounts/:id/deactivate`, which changes only the active flag. Tests: "is deactivated by changing only its flag, keeping edits made since", "deactivates an account that has transactions, sending none of its values".
+- [x] A recurring payment added between the refusal and the deactivation stops it, and the dialog says so. Tests: "isn't deactivated when a recurring payment was added since the refusal", "waits for a recurring payment being added and then isn't deactivated" (forced overlap), "says when it can't be deactivated because …, and stays open".
+
+Verification: backend 757/757, client 429/429; lint (0 errors), typecheck, format and build pass in `app/` and `client/`. Six rules were broken on purpose and the tests caught each one. Turning the account off in its edit form still works with a recurring payment; the Due panel then says the account is inactive.
 
 ---
 

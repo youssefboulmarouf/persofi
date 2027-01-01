@@ -1,4 +1,5 @@
-import { BaseService } from "../utilities/BaseService";
+import { Account } from "@prisma/client";
+import { BaseService, DbClient } from "../utilities/BaseService";
 import { AccountJson } from "./AccountJson";
 import NotFoundError from "../utilities/errors/NotFoundError";
 import BadRequestError from "../utilities/errors/BadRequestError";
@@ -67,18 +68,31 @@ export class AccountService extends BaseService {
     }
 
     /**
+     * Deactivates an account that can't be deleted; nothing else about it changes. Refused like
+     * the delete when a recurring payment uses it: one may have been added since that answer.
+     */
+    async deactivate(id: number): Promise<AccountJson> {
+        this.logger.log(`Deactivate account with [id=${id}]`);
+
+        return runPosting(async (tx) => {
+            await this.lockWithoutRecurringPayments(tx, id);
+            return AccountJson.from(
+                await tx.account.update({ where: { id }, data: { active: false } }),
+            );
+        });
+    }
+
+    /**
      * Deletes an account that was never used, together with the starting balance it got when it
      * was created: all or nothing. That is the one processed transaction that can be deleted, as
-     * nothing was ever posted on top of it. An account with any other transaction stays.
+     * nothing was ever posted on top of it. An account with any other transaction stays. The
+     * recurring payments come first: the dialog deactivates an account refused as in use.
      */
     async delete(id: number): Promise<void> {
         this.logger.log(`Delete account with [id=${id}]`);
 
         await runPosting(async (tx) => {
-            // Postings lock the account's row too, so none can slip in between.
-            await lockForPosting(tx, { accountIds: [id] });
-            const account = await tx.account.findUnique({ where: { id } });
-            NotFoundError.throwIf(!account, `Account with [id:${id}] not found`);
+            const account = await this.lockWithoutRecurringPayments(tx, id);
 
             const transactions = await tx.transaction.findMany({
                 where: { OR: [{ payAccountId: id }, { counterpartyAccountId: id }] },
@@ -86,14 +100,8 @@ export class AccountService extends BaseService {
             });
             ConflictError.throwIf(
                 transactions.some((t) => t.type !== TransactionTypeEnum.INIT_BALANCE),
-                `${account!.name} has transactions, so it can't be deleted. Deactivate it instead.`,
+                `${account.name} has transactions, so it can't be deleted. Deactivate it instead.`,
                 "ACCOUNT_IN_USE",
-            );
-            ConflictError.throwIf(
-                (await tx.recurringPayment.count({ where: { payAccountId: id } })) > 0,
-                `${account!.name} is used by a recurring payment, so it can't be deleted. ` +
-                    "Delete that payment or change its account first.",
-                "ACCOUNT_HAS_RECURRING_PAYMENTS",
             );
 
             const transactionId = { in: transactions.map((t) => t.id) };
@@ -102,5 +110,22 @@ export class AccountService extends BaseService {
             await tx.transaction.deleteMany({ where: { id: transactionId } });
             await tx.account.delete({ where: { id } });
         });
+    }
+
+    /**
+     * Locks the account's row and returns it, unless a recurring payment uses it. Postings and
+     * recurring payments lock that row too: one under way is waited for and then seen.
+     */
+    private async lockWithoutRecurringPayments(tx: DbClient, id: number): Promise<Account> {
+        await lockForPosting(tx, { accountIds: [id] });
+        const account = await tx.account.findUnique({ where: { id } });
+        NotFoundError.throwIf(!account, `Account with [id:${id}] not found`);
+        ConflictError.throwIf(
+            (await tx.recurringPayment.count({ where: { payAccountId: id } })) > 0,
+            `${account!.name} is used by a recurring payment, so it can't be deleted. ` +
+                "Delete that payment or change its account first.",
+            "ACCOUNT_HAS_RECURRING_PAYMENTS",
+        );
+        return account!;
     }
 }

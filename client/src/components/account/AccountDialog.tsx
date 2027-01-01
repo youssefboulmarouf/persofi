@@ -21,7 +21,12 @@ import {
 import LoadingComponent from "../common/LoadingComponent";
 import FormLabel from "../common/FormLabel";
 import Button from "@mui/material/Button";
-import { useAddAccount, useUpdateAccount, useDeleteAccount } from "../../hooks/useAccounts";
+import {
+    useAddAccount,
+    useUpdateAccount,
+    useDeleteAccount,
+    useDeactivateAccount,
+} from "../../hooks/useAccounts";
 import { useAddTransaction, useProcessTransaction } from "../../hooks/useTransactions";
 import { ApiError } from "../../api/TransactionsApi";
 import { todayLocal } from "../transaction/workspace/quickExpense";
@@ -50,6 +55,7 @@ export const AccountDialog: FC<AccountDialogProps> = ({
     const { mutateAsync: addAccount } = useAddAccount();
     const { mutateAsync: updateAccount } = useUpdateAccount();
     const { mutateAsync: deleteAccount } = useDeleteAccount();
+    const { mutateAsync: deactivateAccount } = useDeactivateAccount();
 
     const { mutateAsync: addTransaction } = useAddTransaction();
     const { mutateAsync: processTransaction } = useProcessTransaction();
@@ -89,13 +95,7 @@ export const AccountDialog: FC<AccountDialogProps> = ({
                 } catch (err) {
                     if (!(err instanceof ApiError) || err.code !== "ACCOUNT_IN_USE") throw err;
                     // It has transactions, which must keep their account: deactivate it instead.
-                    await updateAccount({
-                        id: selectedAccount.id,
-                        name: selectedAccount.name,
-                        accountType: selectedAccount.accountType,
-                        active: false,
-                        currency: selectedAccount.currency,
-                    });
+                    await deactivateAccount(selectedAccount.id);
                 }
             } else if (dialogType === ModalTypeEnum.ADD) {
                 const newAccount = await addAccount({

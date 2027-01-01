@@ -1,4 +1,5 @@
 import { AccountJson } from "../model/PersofiModels";
+import { apiFailure } from "./apiFailure";
 import { ApiError } from "./TransactionsApi";
 
 export const fetchAccounts = async (): Promise<AccountJson[]> => {
@@ -37,6 +38,14 @@ export const updateAccount = async (accountJson: AccountJson): Promise<AccountJs
         throw new Error("Failed to update account");
     }
     return res.json();
+};
+
+/** Changes only whether it is active, so edits made elsewhere since it was loaded stay. */
+export const deactivateAccount = async (id: number): Promise<void> => {
+    const res = await fetch(`${process.env.REACT_APP_API_BASE_URL}/api/accounts/${id}/deactivate`, {
+        method: "PUT",
+    });
+    if (!res.ok) throw await apiFailure(res, "The account couldn't be deactivated.");
 };
 
 export const deleteAccount = async (accountJson: AccountJson): Promise<void> => {
