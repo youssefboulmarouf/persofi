@@ -1020,7 +1020,7 @@ Done 2026-12-29. Follow-up of R1-28 and R1-29. The workspace treated an account,
 
 ## Daily-Use Improvements (R1E)
 
-From the user's notes after using the app, agreed 2027-01-01. Done before R2A. R1-35 to R1-37 change the database: each needs a JSON backup of the real data first, an additive migration, and the user's go-ahead before it runs on the real database.
+From the user's notes after using the app, agreed 2027-01-01. Done before R2A. R1-35 to R1-38 change the database: each needs a JSON backup of the real data first, an additive migration, and the user's go-ahead before it runs on the real database.
 
 ### [x] R1-32 — Ids Out of the Way (S)
 
@@ -1079,6 +1079,31 @@ Depends on: R1-36. Changes the scope of R1-23, which left out recurring income a
 
 Not included: every two weeks (to be confirmed against the user's pay stub: 26 pays a year instead of 24) and moving a pay date that falls on a weekend or holiday.
 
+### [ ] R1-38 — Investing Accounts (L, migration)
+
+Added 2027-01-01. After R1-37, which adds the recurring income this must also cover.
+
+An investment's value changes without a transaction. Recorded today in a Saving account, a gain counts as income and a loss has no clean entry.
+
+Decisions:
+
+- An Investing account's balance is the net money put in, posted like any other account's. What it is worth is entered by hand, e.g. from a statement, and stored apart from transactions, so a late value can be added and a wrong one corrected. Entering a value never posts anything.
+- Worth now = the latest value, plus the money put in and minus the money taken out on later dates. A value includes everything moved on its own date. Without a value, it is the balance.
+- Gain or loss = worth now less the balance. It counts from the starting balance: the amount originally put in gives the lifetime gain, today's value starts it at zero. Dividends and fees inside the account are part of its value and are not entered.
+
+Criteria:
+
+- [ ] An account can be of type Investing. It accepts a starting balance, transfers in and out, and income (e.g. an employer match). Expenses and credit payments from it are refused, also as a recurring payment. The forms offer it only where it is accepted.
+- [ ] A Saving, Debit or Cash account can become Investing if all its transactions, drafts and recurring payments are ones Investing accepts; otherwise the change is refused with the reason. An account with recorded values can't change to another type.
+- [ ] Values can be added, corrected and deleted for an Investing account: one per account and date, zero or more, not in the future and not before the starting balance. Anything else is refused with a `code` and `field`.
+- [ ] A value dated before the last processed transaction is accepted, and no balance or transaction changes when values are added, corrected or deleted.
+- [ ] The accounts page shows put in, worth now with the date of the latest value, and gain or loss. Example: 5,000 put in and a value of 5,400 show a gain of 400; a transfer in of 500 on a later date shows 5,500, 5,900 and still 400. Withdrawing more than was put in also shows the right gain.
+- [ ] The dashboard has an Investing total, and that total, its previous month and the net worth use what the accounts were worth. Gains and losses count as neither income nor spending.
+- [ ] Deleting an unused account deletes its values too. Values are in the backup, round trip unchanged, and a backup made before the migration still restores.
+- [ ] `docs/POSTING_MATRIX.md` covers the account type. Existing accounts are unchanged.
+
+Not included: holdings, units, prices, buys and sells, cost basis, price feeds, value charts, recurring transfers and savings goals. Savings need nothing new: a Saving account, with transfers in and out and interest as income.
+
 ---
 
 ## Dependency Overview
@@ -1097,11 +1122,11 @@ Not included: every two weeks (to be confirmed against the user's pay stub: 26 p
 
     After sign-off: R1-22 ─► R1-23 ─► R2A ─► R2B
     Before R2B:     R1-24 to R1-31 (independent of each other)
-    Before R2A:     R1-32 to R1-35 (independent of each other), R1-36 ─► R1-37
+    Before R2A:     R1-32 to R1-35 (independent of each other), R1-36 ─► R1-37 ─► R1-38
 
 ## Out of Scope for Release 1
 
-Receipt upload and extraction (Release 2), server pagination (R3 unless measured), authentication and households, audit events and reversal workflows (F5), dashboard changes, persisted itemization status (unless derivation proves insufficient), and beneficiary-per-item fields.
+Receipt upload and extraction (Release 2), server pagination (R3 unless measured), authentication and households, audit events and reversal workflows (F5), dashboard changes (except the Investing total and net worth in R1-38), persisted itemization status (unless derivation proves insufficient), and beneficiary-per-item fields.
 
 ## Measurements
 
