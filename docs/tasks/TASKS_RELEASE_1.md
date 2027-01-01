@@ -1124,7 +1124,20 @@ Cause: entries are dated midnight UTC of their day, which is the evening before 
 
 Checked with a temporary build on the real data, read-only: debit 2,746.71, credit 10,634.68, net worth -7,887.97, December 0.
 
-Not changed: an account with no entries in the previous month shows 0 for it, not its balance at the time. The weekday and hour heatmap has no hours to show, as entries have no time; they all fall at 00.
+Not changed: an account with no entries in the previous month shows 0 for it, not its balance at the time. The weekday and hour heatmap has no hours to show, as entries have no time; they all fall at 00 (R1-40).
+
+### [ ] R1-40 — Spending Heatmap by Month and Weekday (S)
+
+Added 2027-01-01. The dashboard's Weekday × Hour heatmap can't work: entries have a date but no time, so all spending falls in one hour. It becomes Month × Weekday, which shows the busy weekdays and how they change over the year. Client only.
+
+- [ ] The heatmap has one row per month, oldest at the top and labelled with its year (e.g. Jan 2027), and one column per weekday, Monday to Sunday. Its title says so.
+- [ ] Each cell is the total of the expenses dated on that weekday in that month, as in the Weekday Spend chart. The same month of two years is two rows.
+- [ ] An entry counts on the day that was entered (`storedDay`): one dated January 1 is in January, not December.
+- [ ] It follows the dashboard's date filter. Without one it shows the 12 months ending with the latest expense, or fewer if there is less history. A month without spending between two others is a row of zeros.
+- [ ] Without expenses in the period, it says so instead of showing an empty chart.
+- [ ] The weekday and hour code is removed.
+
+Not included: averages per day, and types other than expenses.
 
 ---
 
@@ -1145,11 +1158,11 @@ Not changed: an account with no entries in the previous month shows 0 for it, no
     After sign-off: R1-22 ─► R1-23 ─► R2A ─► R2B
     Before R2B:     R1-24 to R1-31 (independent of each other)
     Before R2A:     R1-32 to R1-35 (independent of each other), R1-36 ─► R1-37 ─► R1-38
-                    R1-39 (independent)
+                    R1-39, R1-40 (independent)
 
 ## Out of Scope for Release 1
 
-Receipt upload and extraction (Release 2), server pagination (R3 unless measured), authentication and households, audit events and reversal workflows (F5), dashboard changes (except the Investing total and net worth in R1-38), persisted itemization status (unless derivation proves insufficient), and beneficiary-per-item fields.
+Receipt upload and extraction (Release 2), server pagination (R3 unless measured), authentication and households, audit events and reversal workflows (F5), dashboard changes (except the Investing total and net worth in R1-38, and the heatmap in R1-40), persisted itemization status (unless derivation proves insufficient), and beneficiary-per-item fields.
 
 ## Measurements
 

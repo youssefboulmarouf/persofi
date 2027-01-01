@@ -89,13 +89,14 @@ Release gate:
 
 ### R1E - Daily-Use Improvements
 
-From the user's notes after using the app (2027-01-01). Tasks: R1-32 to R1-39 in [TASKS_RELEASE_1.md](tasks/TASKS_RELEASE_1.md).
+From the user's notes after using the app (2027-01-01). Tasks: R1-32 to R1-40 in [TASKS_RELEASE_1.md](tasks/TASKS_RELEASE_1.md).
 
 - Hide ids unless asked for, and highlight the current page in the menu.
 - Sort every table, and give recurring payments the same filters and pages.
 - Keep the tax of a recurring payment.
 - Record tax and deductions on income, and add payroll, monthly or twice a month.
 - Add investing accounts: what was put in, what they are worth, and the gain or loss.
+- Show spending by month and weekday, in place of weekday and hour.
 
 Release gate:
 
