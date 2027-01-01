@@ -5,6 +5,7 @@ import EditButton from "../common/buttons/EditButton";
 import DeleteButton from "../common/buttons/DeleteButton";
 import { usePaginationController } from "../common/usePaginationController";
 import Pagination from "../common/Pagination";
+import { IdCell } from "../common/showIds";
 import IconButton from "@mui/material/IconButton";
 import CheckIcon from "@mui/icons-material/Check";
 import ClearIcon from "@mui/icons-material/Clear";
@@ -40,11 +41,11 @@ export const CategoriesList: React.FC<CategoriesListProps> = ({
         <Table>
             <TableHead>
                 <TableRow>
-                    <TableCell>
+                    <IdCell>
                         <Typography variant="h6" fontSize="14px">
                             Id
                         </Typography>
-                    </TableCell>
+                    </IdCell>
                     <TableCell>
                         <Typography variant="h6" fontSize="14px">
                             Category Name
@@ -71,7 +72,7 @@ export const CategoriesList: React.FC<CategoriesListProps> = ({
             <TableBody>
                 {paginationController.data.map((category) => (
                     <TableRow key={category.id}>
-                        <TableCell>{category.id}</TableCell>
+                        <IdCell>{category.id}</IdCell>
                         <TableCell>{category.name}</TableCell>
                         <TableCell>
                             {category.parentCategoryId

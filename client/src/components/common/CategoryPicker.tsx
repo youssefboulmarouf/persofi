@@ -11,6 +11,14 @@ export interface CategoryOption {
     heading: string;
 }
 
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** The category's name, with its id when another one has the same name (from before R1-27). */
+export const uniqueName = (category: CategoryJson, categories: CategoryJson[]) =>
+    categories.some((c) => c.id !== category.id && sameName(c.name, category.name))
+        ? `${category.name} (#${category.id})`
+        : category.name;
+
 /**
  * The categories under their top category, both alphabetical (R1-28). A top category that has
  * subcategories comes first in its group as "Groceries (general)". One further down shows its
@@ -20,11 +28,7 @@ export interface CategoryOption {
 export function categoryOptions(categories: CategoryJson[]): CategoryOption[] {
     const byId = new Map(categories.map((c) => [c.id, c]));
     const parents = new Set(categories.map((c) => c.parentCategoryId));
-    const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-    const nameOf = (category: CategoryJson) =>
-        categories.some((c) => c.id !== category.id && sameName(c.name, category.name))
-            ? `${category.name} (#${category.id})`
-            : category.name;
+    const nameOf = (category: CategoryJson) => uniqueName(category, categories);
 
     return categories
         .map((category) => {

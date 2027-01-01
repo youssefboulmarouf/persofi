@@ -1018,6 +1018,69 @@ Done 2026-12-29. Follow-up of R1-28 and R1-29. The workspace treated an account,
 
 ---
 
+## Daily-Use Improvements (R1E)
+
+From the user's notes after using the app, agreed 2027-01-01. Done before R2A. R1-35 to R1-37 change the database: each needs a JSON backup of the real data first, an additive migration, and the user's go-ahead before it runs on the real database.
+
+### [x] R1-32 — Ids Out of the Way (S)
+
+Done 2027-01-01. Ids were shown in the account and person dialogs, in the parent category list and in every table except recurring payments. They are rarely needed. Tests are in `showIds.test.tsx`.
+
+- [x] The add, edit and delete forms have no id field. The parent category list adds one only to names that several categories have, as the category picker does. Tests: "have no id field", "list parent categories by name, with the id only when several have that name".
+- [x] Tables hide ids, including variants and the original of a refund. A **Show ids** checkbox next to the page controls shows them. Tests: "shows ids only while the box is checked, with every cell under its heading" (all seven tables), "does the same for variants", "does the same for the expense a refund is of".
+- [x] The choice is off at first, applies to all tables, and is remembered in this browser. It still works, until the page is reloaded, when the browser blocks storage. Tests: "applies to the other tables, and is remembered", "is read from storage when the page opens", "still works when storage is blocked".
+
+Messages and page titles still name a transaction by its id, e.g. "Transaction #12 was not processed".
+
+### [ ] R1-33 — The Menu Highlights the Current Page (XS)
+
+The highlight starts on Dashboard and changes only when a menu item is clicked, so a refresh, the Back button or a link elsewhere leaves it wrong.
+
+- [ ] The highlight follows the address, also after a refresh, Back, and links outside the menu.
+- [ ] Pages under another one highlight it: `/transactions/new` and `/transactions/12` highlight Transactions.
+
+### [ ] R1-34 — Sortable Tables, and the Recurring Payments Table Like the Others (M)
+
+No table can be sorted, and the recurring payments table has no search, filters or pages.
+
+- [ ] Every table sorts by clicking a column header, both ways. Transactions keep the server's order until a header is clicked.
+- [ ] Sorting covers all rows, not just the page shown, and works with the filters.
+- [ ] The recurring payments table looks like the others, with search, status and account filters, and pages. Pause, resume and undoing a skip still work.
+
+### [ ] R1-35 — Tax on Recurring Payments (M, migration)
+
+The price entered includes tax, but the draft gets tax 0 and one item for the full price. Filling in the tax then means correcting the item too.
+
+Decision: the user enters the tax amount that is in the total, not a rate, so it works for purchases in any country.
+
+- [ ] A recurring payment has an optional tax amount, less than its total. Existing ones get none.
+- [ ] The draft gets that tax, and its subtotal and item are the total less the tax.
+- [ ] The Due panel shows the tax. Changing the amount for one month scales the tax with it, to the cent, and the user can correct it before adding.
+- [ ] Payments and months recorded before the migration are unchanged, and a backup made before it still restores.
+
+### [ ] R1-36 — Tax and Deductions on Income (M, migration)
+
+Payroll needs the net pay, the tax withheld and other deductions. Income stores only one amount.
+
+- [ ] An income can have tax withheld and other deductions, both optional. The form shows the gross as the sum of the three.
+- [ ] Only the net amount changes the balance. Other transaction types can't have them.
+- [ ] Existing income is unchanged, with both blank, and a backup made before the migration still restores.
+- [ ] `docs/POSTING_MATRIX.md` covers them. Not included: dashboard totals or charts for them.
+
+### [ ] R1-37 — Payroll, Monthly and Twice a Month (L, migration)
+
+Depends on: R1-36. Changes the scope of R1-23, which left out recurring income and other schedules.
+
+- [ ] A recurring entry is an expense or an income. An income has a deposit account, net amount, tax withheld and other deductions, and no store, person, category or items.
+- [ ] It comes due monthly, or twice a month on two days; days 29–31 fall on the last day of a shorter month, and the two days can't fall on the same date.
+- [ ] Income comes due in the same Due panel, with its amounts editable for that pay, and can be skipped, paused and added as a draft like a payment.
+- [ ] A pay date can't be added twice, also by overlapping requests.
+- [ ] Existing payments become monthly expenses; their added and skipped months are unchanged, and a backup made before the migration still restores.
+
+Not included: every two weeks (to be confirmed against the user's pay stub: 26 pays a year instead of 24) and moving a pay date that falls on a weekend or holiday.
+
+---
+
 ## Dependency Overview
 
     R1-01 ─┬─ R1-02 ─┬─ R1-03 ─┬─ R1-06 ─┬─ R1-07 ─┐
@@ -1034,6 +1097,7 @@ Done 2026-12-29. Follow-up of R1-28 and R1-29. The workspace treated an account,
 
     After sign-off: R1-22 ─► R1-23 ─► R2A ─► R2B
     Before R2B:     R1-24 to R1-31 (independent of each other)
+    Before R2A:     R1-32 to R1-35 (independent of each other), R1-36 ─► R1-37
 
 ## Out of Scope for Release 1
 

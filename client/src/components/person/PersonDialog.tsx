@@ -115,13 +115,6 @@ export const PersonDialog: FC<PersonDialogProps> = ({
                     <LoadingComponent message={"Loading Persons..."} />
                 ) : (
                     <Stack spacing={2}>
-                        <FormLabel>Id</FormLabel>
-                        <TextField
-                            fullWidth
-                            value={selectedPerson.id === 0 ? "" : selectedPerson.id}
-                            disabled
-                        />
-
                         <FormLabel>Name</FormLabel>
                         <TextField
                             fullWidth

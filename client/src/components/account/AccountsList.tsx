@@ -5,6 +5,7 @@ import EditButton from "../common/buttons/EditButton";
 import DeleteButton from "../common/buttons/DeleteButton";
 import { usePaginationController } from "../common/usePaginationController";
 import Pagination from "../common/Pagination";
+import { IdCell } from "../common/showIds";
 import IconButton from "@mui/material/IconButton";
 import CheckIcon from "@mui/icons-material/Check";
 import ClearIcon from "@mui/icons-material/Clear";
@@ -41,11 +42,11 @@ export const AccountsList: React.FC<AccountsListProps> = ({
         <Table>
             <TableHead>
                 <TableRow>
-                    <TableCell>
+                    <IdCell>
                         <Typography variant="h6" fontSize="14px">
                             Id
                         </Typography>
-                    </TableCell>
+                    </IdCell>
                     <TableCell>
                         <Typography variant="h6" fontSize="14px">
                             Account Name
@@ -81,7 +82,7 @@ export const AccountsList: React.FC<AccountsListProps> = ({
             <TableBody>
                 {paginationController.data.map((account) => (
                     <TableRow key={account.id}>
-                        <TableCell>{account.id}</TableCell>
+                        <IdCell>{account.id}</IdCell>
                         <TableCell>{account.name}</TableCell>
                         <TableCell>{account.accountType}</TableCell>
                         <TableCell>{account.currency}</TableCell>

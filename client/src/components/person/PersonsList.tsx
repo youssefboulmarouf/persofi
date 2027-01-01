@@ -5,6 +5,7 @@ import EditButton from "../common/buttons/EditButton";
 import DeleteButton from "../common/buttons/DeleteButton";
 import { usePaginationController } from "../common/usePaginationController";
 import Pagination from "../common/Pagination";
+import { IdCell } from "../common/showIds";
 import IconButton from "@mui/material/IconButton";
 import CheckIcon from "@mui/icons-material/Check";
 import ClearIcon from "@mui/icons-material/Clear";
@@ -31,9 +32,9 @@ export const PersonsList: React.FC<PersonsListProps> = ({
         <Table>
             <TableHead>
                 <TableRow>
-                    <TableCell>
+                    <IdCell>
                         <Typography>ID</Typography>
-                    </TableCell>
+                    </IdCell>
                     <TableCell>
                         <Typography>Name</Typography>
                     </TableCell>
@@ -49,7 +50,7 @@ export const PersonsList: React.FC<PersonsListProps> = ({
             <TableBody>
                 {paginationController.data.map((person) => (
                     <TableRow key={person.id} hover>
-                        <TableCell>{person.id}</TableCell>
+                        <IdCell>{person.id}</IdCell>
                         <TableCell>{person.name}</TableCell>
                         <TableCell>
                             <IconButton color={person.active ? "success" : "error"}>

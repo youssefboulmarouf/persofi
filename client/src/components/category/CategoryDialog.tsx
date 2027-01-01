@@ -12,6 +12,7 @@ import {
     Switch,
     TextField,
 } from "@mui/material";
+import { uniqueName } from "../common/CategoryPicker";
 import LoadingComponent from "../common/LoadingComponent";
 import FormLabel from "../common/FormLabel";
 import Button from "@mui/material/Button";
@@ -55,7 +56,7 @@ export const CategoryDialog: FC<CategoryDialogProps> = ({
         // Allow selecting no parent (null) or any other category (excluding self when updating)
         const options = categories
             .filter((c) => dialogType !== ModalTypeEnum.UPDATE || c.id !== selectedCategory.id)
-            .map((c) => ({ label: c.name + ` (#${c.id})`, value: c.id }));
+            .map((c) => ({ label: uniqueName(c, categories), value: c.id }));
         return [{ label: "No Parent", value: null }, ...options];
     }, [categories, dialogType, selectedCategory.id]);
 

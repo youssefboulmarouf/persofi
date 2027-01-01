@@ -5,6 +5,7 @@ import EditButton from "../common/buttons/EditButton";
 import DeleteButton from "../common/buttons/DeleteButton";
 import { usePaginationController } from "../common/usePaginationController";
 import Pagination from "../common/Pagination";
+import { IdCell } from "../common/showIds";
 import { ModalTypeEnum, StoreJson } from "../../model/PersofiModels";
 import LoadingComponent from "../common/LoadingComponent";
 import IconButton from "@mui/material/IconButton";
@@ -31,11 +32,11 @@ export const StoresList: React.FC<StoresListProps> = ({
         <Table>
             <TableHead>
                 <TableRow>
-                    <TableCell>
+                    <IdCell>
                         <Typography variant="h6" fontSize="14px">
                             Id
                         </Typography>
-                    </TableCell>
+                    </IdCell>
                     <TableCell>
                         <Typography variant="h6" fontSize="14px">
                             Store Name
@@ -62,7 +63,7 @@ export const StoresList: React.FC<StoresListProps> = ({
             <TableBody>
                 {paginationController.data.map((store) => (
                     <TableRow key={store.id}>
-                        <TableCell>{store.id}</TableCell>
+                        <IdCell>{store.id}</IdCell>
                         <TableCell>{store.name}</TableCell>
                         <TableCell>{store.url}</TableCell>
                         <TableCell>

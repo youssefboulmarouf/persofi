@@ -5,6 +5,7 @@ import EditButton from "../common/buttons/EditButton";
 import DeleteButton from "../common/buttons/DeleteButton";
 import { usePaginationController } from "../common/usePaginationController";
 import Pagination from "../common/Pagination";
+import { IdCell } from "../common/showIds";
 import IconButton from "@mui/material/IconButton";
 import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
 import KeyboardArrowUpIcon from "@mui/icons-material/KeyboardArrowUp";
@@ -61,11 +62,11 @@ export const ProductsList: React.FC<ProductsListProps> = ({
             <TableHead>
                 <TableRow>
                     <TableCell />
-                    <TableCell>
+                    <IdCell>
                         <Typography variant="h6" fontSize="14px">
                             Id
                         </Typography>
-                    </TableCell>
+                    </IdCell>
                     <TableCell>
                         <Typography variant="h6" fontSize="14px">
                             Product Name
@@ -102,7 +103,7 @@ export const ProductsList: React.FC<ProductsListProps> = ({
                                     )}
                                 </IconButton>
                             </TableCell>
-                            <TableCell>{product.id}</TableCell>
+                            <IdCell>{product.id}</IdCell>
                             <TableCell>{product.name}</TableCell>
                             <TableCell>{categoryNameById.get(product.categoryId) ?? "—"}</TableCell>
                             <TableCell>
@@ -145,11 +146,11 @@ export const ProductsList: React.FC<ProductsListProps> = ({
                                     >
                                         <TableHead>
                                             <TableRow>
-                                                <TableCell>
+                                                <IdCell>
                                                     <Typography variant="subtitle2">
                                                         Variation Id
                                                     </Typography>
-                                                </TableCell>
+                                                </IdCell>
                                                 <TableCell>
                                                     <Typography variant="subtitle2">
                                                         Unit Size
@@ -180,7 +181,7 @@ export const ProductsList: React.FC<ProductsListProps> = ({
                                         <TableBody>
                                             {(product.variants ?? []).map((variant) => (
                                                 <TableRow key={variant.id}>
-                                                    <TableCell>{variant.id}</TableCell>
+                                                    <IdCell>{variant.id}</IdCell>
                                                     <TableCell>{variant.unitSize}</TableCell>
                                                     <TableCell>{variant.unitType}</TableCell>
                                                     <TableCell>{variant.description}</TableCell>

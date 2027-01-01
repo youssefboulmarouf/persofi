@@ -25,7 +25,8 @@ The detailed tasks and acceptance criteria are in [EXECUTION_PLAN.md](EXECUTION_
 | R1B - Manual entry rescue | Complete (gate signed off 2026-12-08; simple expense 12 s median) | Quick expense entry, optional inline items, Save Draft, Save & Process |
 | R1C - Recurring payments (post-sign-off addition) | Complete (2026-12-26) | Process all drafts in date order; monthly memberships come due and are added as drafts |
 | R1D - Product catalog (post-sign-off addition) | Complete (2026-12-29) | A complete catalog that can be used on items, exact sizes, no duplicates, no silent loss |
-| R2A - Receipt foundation | Next | Hosted extraction into strict, editable drafts |
+| R1E - Daily-use improvements (post-sign-off addition) | In progress | Ids hidden, sortable tables, tax on recurring payments, payroll |
+| R2A - Receipt foundation | Next, after R1E | Hosted extraction into strict, editable drafts |
 | R2B - Receipt trust and learning | Planned | Reconciliation, duplicate detection, aliases, atomic confirmation |
 | R3 - Measured optimization | Planned | Pagination, latest balances, and cache work justified by measurements |
 | F1-F5 - Triggered future tracks | Deferred | Reporting, local OCR, shared access, remote operations, advanced audit |
@@ -85,6 +86,20 @@ Release gate:
 
 - Common products can be picked on an item.
 - Deleting catalog data, brands, stores or people never changes a stored transaction.
+
+### R1E - Daily-Use Improvements
+
+From the user's notes after using the app (2027-01-01). Tasks: R1-32 to R1-37 in [TASKS_RELEASE_1.md](tasks/TASKS_RELEASE_1.md).
+
+- Hide ids unless asked for, and highlight the current page in the menu.
+- Sort every table, and give recurring payments the same filters and pages.
+- Keep the tax of a recurring payment.
+- Record tax and deductions on income, and add payroll, monthly or twice a month.
+
+Release gate:
+
+- A recurring payment with tax, and a pay with deductions, become drafts that need no correction.
+- Data and backups from before each migration are unchanged.
 
 ## Release 2 - Receipt-Assisted Entry
 

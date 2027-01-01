@@ -15,6 +15,7 @@ import KeyboardArrowUpIcon from "@mui/icons-material/KeyboardArrowUp";
 import DeleteButton from "../common/buttons/DeleteButton";
 import { usePaginationController } from "../common/usePaginationController";
 import Pagination from "../common/Pagination";
+import { IdCell, useShowIds } from "../common/showIds";
 import LoadingComponent from "../common/LoadingComponent";
 import {
     AccountJson,
@@ -54,6 +55,7 @@ export const TransactionsList: React.FC<TransactionsListProps> = ({
     isLoading,
 }) => {
     const navigate = useNavigate();
+    const showIds = useShowIds();
     const paginationController = usePaginationController<TransactionJson>(transactions);
     const [openRows, setOpenRows] = useState<Record<number, boolean>>({});
 
@@ -78,11 +80,11 @@ export const TransactionsList: React.FC<TransactionsListProps> = ({
             <TableHead>
                 <TableRow>
                     <TableCell />
-                    <TableCell>
+                    <IdCell>
                         <Typography variant="h6" fontSize="14px">
                             Id
                         </Typography>
-                    </TableCell>
+                    </IdCell>
                     <TableCell>
                         <Typography variant="h6" fontSize="14px">
                             Date
@@ -150,10 +152,10 @@ export const TransactionsList: React.FC<TransactionsListProps> = ({
                                     )}
                                 </IconButton>
                             </TableCell>
-                            <TableCell>{tx.id}</TableCell>
+                            <IdCell>{tx.id}</IdCell>
                             <TableCell>{String(tx.date).slice(0, 10)}</TableCell>
                             <TableCell>
-                                {tx.type === TransactionTypeEnum.REFUND
+                                {showIds && tx.type === TransactionTypeEnum.REFUND
                                     ? `${tx.type} [${tx.refundOfId}]`
                                     : tx.type}
                             </TableCell>

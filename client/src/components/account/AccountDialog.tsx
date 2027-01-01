@@ -164,13 +164,6 @@ export const AccountDialog: FC<AccountDialogProps> = ({
                     <LoadingComponent message="Loading Accounts..." />
                 ) : (
                     <Stack spacing={2}>
-                        <FormLabel>Id</FormLabel>
-                        <TextField
-                            fullWidth
-                            value={selectedAccount.id === 0 ? "" : selectedAccount.id}
-                            disabled
-                        />
-
                         <FormLabel>Account Name</FormLabel>
                         <TextField
                             fullWidth
