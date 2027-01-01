@@ -61,13 +61,15 @@ export const AccountDialog: FC<AccountDialogProps> = ({
     const { mutateAsync: processTransaction } = useProcessTransaction();
 
     useEffect(() => {
+        if (!openDialog) return;
+
         setAccountName(selectedAccount.name);
         setAccountInitBalance(0);
         setAccountType(selectedAccount.accountType);
         setAccountCurrency(selectedAccount.currency);
         setIsActive(selectedAccount.active ?? true);
         setFailure(null);
-    }, [selectedAccount, dialogType]);
+    }, [openDialog, selectedAccount, dialogType]);
 
     const emptyForm = () => {
         setAccountName("");

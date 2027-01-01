@@ -1,4 +1,11 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { FC, useState } from "react";
+import {
+    fireEvent,
+    render,
+    screen,
+    waitFor,
+    waitForElementToBeRemoved,
+} from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AccountDialog } from "./AccountDialog";
 import { recurringKeys } from "../../hooks/transactionCache";
@@ -103,6 +110,121 @@ it("says why when it can't be deleted, and stays open", async () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Used by a payment.");
     expect(close).not.toHaveBeenCalled();
     expect(calls).toEqual([["DELETE", "/accounts/7", null]]);
+});
+
+describe("reopening for the same account", () => {
+    const blank = { ...account, id: 0, name: "", accountType: AccountTypeEnum.CASH };
+
+    // Like the accounts page: the dialog stays mounted, with the same account and type.
+    const Page: FC<{ type: ModalTypeEnum; selected: typeof account }> = ({ type, selected }) => {
+        const [open, setOpen] = useState(true);
+        const [renders, setRenders] = useState(0);
+        return (
+            <>
+                <button onClick={() => setOpen(true)}>Open</button>
+                <button onClick={() => setRenders(renders + 1)}>Renders: {renders}</button>
+                <AccountDialog
+                    selectedAccount={selected}
+                    dialogType={type}
+                    openDialog={open}
+                    closeDialog={() => setOpen(false)}
+                />
+            </>
+        );
+    };
+    const show = (type: ModalTypeEnum, selected = account) =>
+        render(
+            <QueryClientProvider client={new QueryClient()}>
+                <Page type={type} selected={selected} />
+            </QueryClientProvider>,
+        );
+
+    const action = (type: ModalTypeEnum) => screen.getByRole("button", { name: `${type} Account` });
+    const typeField = () => screen.getByPlaceholderText("Account Type");
+    const currencyField = () => screen.getByPlaceholderText("Account Currency");
+    const choose = (field: HTMLElement, option: string) => {
+        fireEvent.mouseDown(field);
+        fireEvent.click(screen.getByRole("option", { name: option }));
+    };
+    const cancelAndReopen = async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        await waitForElementToBeRemoved(() => screen.queryByRole("dialog"));
+        fireEvent.click(screen.getByText("Open"));
+    };
+    const expectFields = (expected: typeof account) => {
+        expect(screen.getAllByRole("textbox")[0]).toHaveValue(expected.name);
+        expect(typeField()).toHaveValue(expected.accountType);
+        expect(currencyField()).toHaveValue(expected.currency);
+        expect(screen.getByRole("switch")).toHaveProperty("checked", expected.active);
+    };
+    const editEverything = () => {
+        fireEvent.change(screen.getAllByRole("textbox")[0], { target: { value: "Edited" } });
+        choose(typeField(), AccountTypeEnum.DEBIT);
+        choose(currencyField(), CurrencyEnum.USD);
+        fireEvent.click(screen.getByRole("switch"));
+    };
+    const edited = {
+        name: "Edited",
+        accountType: AccountTypeEnum.DEBIT,
+        currency: CurrencyEnum.USD,
+        active: false,
+    };
+
+    it("can still delete it", async () => {
+        show(ModalTypeEnum.DELETE);
+        expectFields(account);
+        expect(action(ModalTypeEnum.DELETE)).toBeEnabled();
+        await cancelAndReopen();
+        expectFields(account);
+        expect(action(ModalTypeEnum.DELETE)).toBeEnabled();
+        expect(calls).toEqual([]);
+
+        fireEvent.click(action(ModalTypeEnum.DELETE));
+        await waitForElementToBeRemoved(() => screen.queryByRole("dialog"));
+        expect(calls).toEqual([["DELETE", "/accounts/7", null]]);
+    });
+
+    it("shows the saved values again after cancelled edits", async () => {
+        const inactive = { ...account, active: false };
+        show(ModalTypeEnum.UPDATE, inactive);
+        editEverything();
+        expectFields({ ...inactive, ...edited, active: true });
+        await cancelAndReopen();
+        expectFields(inactive);
+        expect(action(ModalTypeEnum.UPDATE)).toBeEnabled();
+        expect(calls).toEqual([]);
+    });
+
+    it("clears the last failure", async () => {
+        answerDelete = () =>
+            json({ code: "ACCOUNT_HAS_RECURRING_PAYMENTS", message: "Used by a payment." }, 409);
+        show(ModalTypeEnum.DELETE);
+        fireEvent.click(action(ModalTypeEnum.DELETE));
+        expect(await screen.findByRole("alert")).toHaveTextContent("Used by a payment.");
+        await cancelAndReopen();
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+        expect(action(ModalTypeEnum.DELETE)).toBeEnabled();
+        expect(calls).toHaveLength(1);
+    });
+
+    it("starts a new account from its defaults again", async () => {
+        show(ModalTypeEnum.ADD, blank);
+        expectFields(blank);
+        editEverything();
+        fireEvent.change(screen.getAllByRole("textbox")[1], { target: { value: "250" } });
+        await cancelAndReopen();
+        expectFields(blank);
+        expect(screen.getAllByRole("textbox")[1]).toHaveValue("0");
+        expect(calls).toEqual([]);
+    });
+
+    it("keeps unsaved edits when the page renders again", () => {
+        show(ModalTypeEnum.UPDATE);
+        editEverything();
+        fireEvent.click(screen.getByText("Renders: 0"));
+        expect(screen.getByText("Renders: 1")).toBeInTheDocument();
+        expectFields({ ...account, ...edited });
+    });
 });
 
 describe("adding an account in the evening", () => {
