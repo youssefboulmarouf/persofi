@@ -76,3 +76,36 @@ it("says why when it can't be deleted, and stays open", async () => {
     expect(close).not.toHaveBeenCalled();
     expect(calls).toHaveLength(1);
 });
+
+describe("adding an account in the evening", () => {
+    beforeEach(() => {
+        // 8:30 PM on January 1 in the tests' time zone, already January 2 in UTC.
+        jest.useFakeTimers("modern").setSystemTime(new Date("2027-01-02T01:30:00Z"));
+    });
+    afterEach(() => jest.useRealTimers());
+
+    it("dates the starting balance by the user's day", async () => {
+        const close = jest.fn();
+        render(
+            <QueryClientProvider client={new QueryClient()}>
+                <AccountDialog
+                    selectedAccount={{ ...account, id: 0, name: "" }}
+                    dialogType={ModalTypeEnum.ADD}
+                    openDialog
+                    closeDialog={close}
+                />
+            </QueryClientProvider>,
+        );
+        fireEvent.change(screen.getAllByRole("textbox")[0], { target: { value: "Savings" } });
+        fireEvent.click(screen.getByRole("button", { name: /Add Account/i }));
+        await waitFor(() => expect(close).toHaveBeenCalled());
+
+        const posted = calls.find(
+            ([method, path]) => method === "POST" && path === "/transactions",
+        );
+        expect(posted![2]).toMatchObject({
+            type: "Init_Balance",
+            date: "2027-01-01T00:00:00.000Z",
+        });
+    });
+});

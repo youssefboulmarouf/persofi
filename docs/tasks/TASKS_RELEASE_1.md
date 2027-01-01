@@ -1104,6 +1104,21 @@ Criteria:
 
 Not included: holdings, units, prices, buys and sells, cost basis, price feeds, value charts, recurring transfers and savings goals. Savings need nothing new: a Saving account, with transfers in and out and interest as income.
 
+### [x] R1-39 — The Dashboard Shows the Right Balances and Days (S)
+
+Done 2027-01-01. Found on the first day of use: the dashboard showed a December total, and current balances that left out that day's entries. Stored balances were right. Client only. Tests are in `dashboardDates.test.tsx` unless named.
+
+Cause: entries are dated midnight UTC of their day, which is the evening before in Montreal, and the dashboard read them in local time. Starting balances were stored with the time of day, so they looked newer than entries of the same day.
+
+- [x] Current totals and the net worth use the last posted balance (highest id), as the accounts page does. Tests: "shows the last posted balance, and nothing for the month before the first entry", "counts the last posted balances in the net worth".
+- [x] The dashboard counts an entry on the day that was entered: in the previous month's totals, filters, daily figures and weekdays. Tests: "shows last month's closing balance, its last day included", "counts a day's own entries when filtered to that day", "puts each entry on its own day", "puts each entry on its own weekday".
+- [x] A starting balance is dated by the user's calendar day. One created in the evening got the next day's date, so entries of that day would be refused as `BACKDATED_TRANSACTION`. Test: "dates the starting balance by the user's day" (`AccountDialog.test.tsx`).
+- [x] Client tests run in a time zone behind UTC wherever they run (`client/jest.globalSetup.js`); setting it inside a test file has no effect. Each fix was undone in turn and its tests failed.
+
+Checked with a temporary build on the real data, read-only: debit 2,746.71, credit 10,634.68, net worth -7,887.97, December 0.
+
+Not changed: an account with no entries in the previous month shows 0 for it, not its balance at the time. The weekday and hour heatmap has no hours to show, as entries have no time; they all fall at 00.
+
 ---
 
 ## Dependency Overview
@@ -1123,6 +1138,7 @@ Not included: holdings, units, prices, buys and sells, cost basis, price feeds, 
     After sign-off: R1-22 ─► R1-23 ─► R2A ─► R2B
     Before R2B:     R1-24 to R1-31 (independent of each other)
     Before R2A:     R1-32 to R1-35 (independent of each other), R1-36 ─► R1-37 ─► R1-38
+                    R1-39 (independent)
 
 ## Out of Scope for Release 1
 

@@ -24,6 +24,7 @@ import Button from "@mui/material/Button";
 import { useAddAccount, useUpdateAccount, useDeleteAccount } from "../../hooks/useAccounts";
 import { useAddTransaction, useProcessTransaction } from "../../hooks/useTransactions";
 import { ApiError } from "../../api/TransactionsApi";
+import { todayLocal } from "../transaction/workspace/quickExpense";
 
 interface AccountDialogProps {
     selectedAccount: AccountJson;
@@ -108,7 +109,8 @@ export const AccountDialog: FC<AccountDialogProps> = ({
                 if (newAccount != undefined) {
                     const newTransaction = await addTransaction({
                         id: 0,
-                        date: new Date(),
+                        // The user's calendar day, stored like every other entry's date.
+                        date: new Date(todayLocal()),
                         type: TransactionTypeEnum.INIT_BALANCE,
                         notes: "",
                         processed: false,

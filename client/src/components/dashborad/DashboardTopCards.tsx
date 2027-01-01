@@ -2,7 +2,7 @@ import { Grid, Typography, Box } from "@mui/material";
 import DashboardCard from "./DashboardCard";
 import { FC } from "react";
 import { AccountJson, AccountTypeEnum, BalanceJson } from "../../model/PersofiModels";
-import { getCurrentMonthKey, getPastMonthKey } from "../common/Utilities";
+import { getCurrentMonthKey, getPastMonthKey, storedDay } from "../common/Utilities";
 
 interface DashboardTopCardsProps {
     accounts: AccountJson[];
@@ -10,9 +10,8 @@ interface DashboardTopCardsProps {
 }
 
 const indexBalancesByAccount = (balances: BalanceJson[]): Map<number, BalanceJson[]> => {
-    const sortedBalances = balances
-        .slice()
-        .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+    // Rows are append-only: the highest id is the latest. Dates can't tell within a day.
+    const sortedBalances = balances.slice().sort((a, b) => a.id - b.id);
 
     const byAcc = new Map<number, BalanceJson[]>();
 
@@ -46,15 +45,11 @@ const getLatestBalanceAmountInWindow = (
     const endTs = end.getTime();
 
     let latestAmount = 0;
-    let latestTs = 0;
 
+    // Oldest first, so the last match is the latest.
     for (const balance of accountBalances) {
-        const ts = new Date(balance.date).getTime();
-
-        if (ts >= startTs && ts <= endTs && ts > latestTs) {
-            latestTs = ts;
-            latestAmount = balance.amount;
-        }
+        const ts = storedDay(balance.date).getTime();
+        if (ts >= startTs && ts <= endTs) latestAmount = balance.amount;
     }
     return latestAmount;
 };

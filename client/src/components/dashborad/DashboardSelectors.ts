@@ -17,7 +17,13 @@ import {
     TransactionItemJson,
     CategoryJson,
 } from "../../model/PersofiModels";
-import { DateRange, inRangeInclusive, normalizeRange, round2 } from "../common/Utilities";
+import {
+    DateRange,
+    inRangeInclusive,
+    normalizeRange,
+    round2,
+    storedDay,
+} from "../common/Utilities";
 
 /* --------------------------
    Date helpers (MTD, DMY key)
@@ -50,9 +56,8 @@ export function useLatestBalancesByAccount(): Map<number, BalanceJson> {
         const byAcc = new Map<number, BalanceJson>();
         for (const b of balances) {
             const prev = byAcc.get(b.accountId);
-            if (!prev || new Date(b.date).getTime() > new Date(prev.date).getTime()) {
-                byAcc.set(b.accountId, b);
-            }
+            // Rows are append-only: the highest id is the latest. Dates can't tell within a day.
+            if (!prev || b.id > prev.id) byAcc.set(b.accountId, b);
         }
         return byAcc;
     }, [balances]);
@@ -66,7 +71,7 @@ export function useKpisInRange(range?: DateRange) {
     const transactions = transactionsData || [];
 
     return useMemo(() => {
-        const txDates = transactions.map((t) => new Date(t.date));
+        const txDates = transactions.map((t) => storedDay(t.date));
         const { start, end } = normalizeRange(range, txDates);
 
         let spend = 0,
@@ -77,7 +82,7 @@ export function useKpisInRange(range?: DateRange) {
             processed = 0;
 
         for (const t of transactions) {
-            const ts = new Date(t.date).getTime();
+            const ts = storedDay(t.date).getTime();
             if (!inRangeInclusive(ts, start, end)) continue;
             if (t.processed) processed += 1;
 
@@ -122,7 +127,7 @@ export function useCashFlowDailyInRange(range?: DateRange) {
     return useMemo(() => {
         if (!transactions.length) return { dates: [], income: [], expense: [] };
 
-        const txDates = transactions.map((t) => new Date(t.date));
+        const txDates = transactions.map((t) => storedDay(t.date));
         const { start, end } = normalizeRange(range, txDates);
 
         // Build day keys across [start..end]
@@ -143,7 +148,7 @@ export function useCashFlowDailyInRange(range?: DateRange) {
         }
 
         for (const t of transactions) {
-            const ts = new Date(t.date).getTime();
+            const ts = storedDay(t.date).getTime();
             if (!inRangeInclusive(ts, start, end)) continue;
 
             const key = dayKey(new Date(ts));
@@ -174,13 +179,13 @@ export function useCategoryBreakdownInRange(range?: DateRange) {
     return useMemo(() => {
         if (!transactions.length) return { rows: [], totalAll: 0 };
 
-        const txDates = transactions.map((t) => new Date(t.date));
+        const txDates = transactions.map((t) => storedDay(t.date));
         const { start, end } = normalizeRange(range, txDates);
 
         const items: TransactionItemJson[] = [];
         for (const t of transactions) {
             if (t.type !== TransactionTypeEnum.EXPENSE) continue;
-            const ts = new Date(t.date).getTime();
+            const ts = storedDay(t.date).getTime();
             if (!inRangeInclusive(ts, start, end)) continue;
             if (Array.isArray(t.items)) items.push(...t.items);
         }
@@ -219,13 +224,13 @@ export function useTopStoresInRange(limit = 10, range?: DateRange) {
 
     return useMemo(() => {
         if (!transactions.length) return [];
-        const txDates = transactions.map((t) => new Date(t.date));
+        const txDates = transactions.map((t) => storedDay(t.date));
         const { start, end } = normalizeRange(range, txDates);
 
         const sumByStore = new Map<number, number>();
         for (const t of transactions) {
             if (t.type !== TransactionTypeEnum.EXPENSE || t.storeId == null) continue;
-            const ts = new Date(t.date).getTime();
+            const ts = storedDay(t.date).getTime();
             if (!inRangeInclusive(ts, start, end)) continue;
             sumByStore.set(t.storeId, (sumByStore.get(t.storeId) ?? 0) + Number(t.grandTotal ?? 0));
         }
@@ -250,13 +255,13 @@ export function useSpendByPersonInRange(limit = 10, range?: DateRange) {
 
     return useMemo(() => {
         if (!transactions.length) return [];
-        const txDates = transactions.map((t) => new Date(t.date));
+        const txDates = transactions.map((t) => storedDay(t.date));
         const { start, end } = normalizeRange(range, txDates);
 
         const sumByPerson = new Map<number, number>();
         for (const t of transactions) {
             if (t.type !== TransactionTypeEnum.EXPENSE || t.personId == null) continue;
-            const ts = new Date(t.date).getTime();
+            const ts = storedDay(t.date).getTime();
             if (!inRangeInclusive(ts, start, end)) continue;
             sumByPerson.set(
                 t.personId,
@@ -326,7 +331,7 @@ export function useSpendByTransactionTypeInRange(range?: DateRange) {
     const transactions = transactionsData || [];
 
     return useMemo(() => {
-        const txDates = transactions.map((t) => new Date(t.date));
+        const txDates = transactions.map((t) => storedDay(t.date));
         const { start, end } = normalizeRange(range, txDates);
 
         const includeTypes = [
@@ -346,7 +351,7 @@ export function useSpendByTransactionTypeInRange(range?: DateRange) {
 
         for (const t of transactions) {
             if (!includeTypes.includes(t.type)) continue;
-            const ts = new Date(t.date).getTime();
+            const ts = storedDay(t.date).getTime();
             if (!inRangeInclusive(ts, start, end)) continue;
 
             totals.set(t.type, round2((totals.get(t.type) ?? 0) + getNumericAmount(t)));
@@ -367,14 +372,14 @@ export function useSavingsRateInRange(range?: DateRange) {
     const { data: transactionsData } = useTransactions();
     const transactions = transactionsData || [];
     return useMemo(() => {
-        const txDates = transactions.map((t) => new Date(t.date));
+        const txDates = transactions.map((t) => storedDay(t.date));
         const { start, end } = normalizeRange(range, txDates);
 
         let income = 0;
         let expense = 0;
 
         for (const t of transactions) {
-            const ts = new Date(t.date).getTime();
+            const ts = storedDay(t.date).getTime();
             if (!inRangeInclusive(ts, start, end)) continue;
             if (t.type === TransactionTypeEnum.INCOME) income += Number(t.amount ?? 0);
             if (t.type === TransactionTypeEnum.EXPENSE) expense += Number(t.grandTotal ?? 0);
@@ -389,14 +394,14 @@ export function useRefundRateInRange(range?: DateRange) {
     const { data: transactionsData } = useTransactions();
     const transactions = transactionsData || [];
     return useMemo(() => {
-        const txDates = transactions.map((t) => new Date(t.date));
+        const txDates = transactions.map((t) => storedDay(t.date));
         const { start, end } = normalizeRange(range, txDates);
 
         let refunds = 0;
         let expenses = 0;
 
         for (const t of transactions) {
-            const ts = new Date(t.date).getTime();
+            const ts = storedDay(t.date).getTime();
             if (!inRangeInclusive(ts, start, end)) continue;
             if (t.type === TransactionTypeEnum.REFUND) refunds += Number(t.amount ?? 0);
             if (t.type === TransactionTypeEnum.EXPENSE) expenses += Number(t.grandTotal ?? 0);
@@ -410,7 +415,7 @@ export function useWeekdaySpendDistributionInRange(range?: DateRange) {
     const { data: transactionsData } = useTransactions();
     const transactions = transactionsData || [];
     return useMemo(() => {
-        const txDates = transactions.map((t) => new Date(t.date));
+        const txDates = transactions.map((t) => storedDay(t.date));
         if (!txDates.length)
             return {
                 labels: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
@@ -424,7 +429,7 @@ export function useWeekdaySpendDistributionInRange(range?: DateRange) {
 
         for (const t of transactions) {
             if (t.type !== TransactionTypeEnum.EXPENSE) continue;
-            const ts = new Date(t.date).getTime();
+            const ts = storedDay(t.date).getTime();
             if (!inRangeInclusive(ts, start, end)) continue;
             const w = new Date(ts).getDay();
             sums.set(w, (sums.get(w) ?? 0) + Number(t.grandTotal ?? 0));
@@ -446,7 +451,7 @@ export function useWeekdayHourHeatmap(opts?: HeatmapOptions) {
     const include = opts?.includeTypes ?? [TransactionTypeEnum.EXPENSE];
 
     return useMemo(() => {
-        const txDates = transactions.map((t) => new Date(t.date));
+        const txDates = transactions.map((t) => storedDay(t.date));
         const { start, end } = normalizeRange(opts?.range, txDates);
 
         const weekdayOrder = [1, 2, 3, 4, 5, 6, 0];
@@ -462,7 +467,7 @@ export function useWeekdayHourHeatmap(opts?: HeatmapOptions) {
 
         for (const t of transactions) {
             if (!include.includes(t.type)) continue;
-            const ts = new Date(t.date).getTime();
+            const ts = storedDay(t.date).getTime();
             if (!inRangeInclusive(ts, start, end)) continue;
 
             const d = new Date(ts);
@@ -501,13 +506,13 @@ export function useTransactionSizeHistogram(opts?: HistogramOptions) {
     const bounds = opts?.buckets ?? [10, 25, 50, 100, 200, 500];
 
     return useMemo(() => {
-        const txDates = transactions.map((t) => new Date(t.date));
+        const txDates = transactions.map((t) => storedDay(t.date));
         const { start, end } = normalizeRange(opts?.range, txDates);
 
         const counts = new Array(bounds.length + 1).fill(0);
         for (const t of transactions) {
             if (t.type !== TransactionTypeEnum.EXPENSE) continue;
-            const ts = new Date(t.date).getTime();
+            const ts = storedDay(t.date).getTime();
             if (!inRangeInclusive(ts, start, end)) continue;
 
             const val = Number(t.grandTotal ?? 0);

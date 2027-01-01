@@ -48,6 +48,15 @@ export const getPastMonthKey = (): string => {
     return `${String(m + 1).padStart(2, "0")}/${y}`;
 };
 
+/**
+ * The calendar day of a stored date, as local midnight. Dates are stored as that day's midnight
+ * in UTC, which is still the day before in time zones behind it: never read them in local time.
+ */
+export const storedDay = (date: Date | string): Date => {
+    const iso = typeof date === "string" ? date : date.toISOString();
+    return new Date(`${iso.slice(0, 10)}T00:00:00`);
+};
+
 // ---- Date range helpers ----
 export type DateRange = { start?: Date | null; end?: Date | null };
 
